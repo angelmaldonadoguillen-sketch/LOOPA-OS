@@ -459,6 +459,25 @@ const getUser   = (id) => {
 const NOMBRE_TIPO_ES = { Campaign: 'Campaña' };
 const conNombreEs = (t) => (t && NOMBRE_TIPO_ES[t.label] ? { ...t, label: NOMBRE_TIPO_ES[t.label] } : t);
 const getType   = (id) => themed(conNombreEs((window.FRAME_CUSTOM_TYPES || []).find(t => t.id === id) || PROJECT_TYPES.find(t => t.id === id) || PROJECT_TYPES[PROJECT_TYPES.length - 1]));
+// Formato del entregable (Ángel, 2026-12-01): «Reel» tapaba a los stop motion
+// y «Campaña» a los posts y carruseles, así que en el calendario no se distinguía
+// qué era cada tarjeta. El formato sale del título que pone el paquete
+// («Historias 3/12», «Carrusel de imágenes 1/3»…) y tiene ícono y color propios.
+// Si el título no dice el formato, se usa el tipo de la tarjeta como antes.
+const FORMATOS = [
+  { re: /\bhistorias?\b/i,                         label: 'Historia', icon: 'smartphone', color: 'var(--resource-pink)' },
+  { re: /stop ?motion|arte animado|video animado/i, label: 'Animado',  icon: 'play',       color: 'var(--resource-green)' },
+  { re: /\bcarrusel/i,                              label: 'Carrusel', icon: 'layers',     color: 'var(--resource-blue)' },
+  { re: /\bpost\b|imagen conmemorativa/i,           label: 'Post',     icon: 'image',      color: 'rgb(159, 107, 83)' },
+  { re: /\breels?\b/i,                              label: 'Reel',     icon: 'film',       color: 'var(--resource-violet)' },
+  { re: /visita de producci/i,                     label: 'Visita',   icon: 'camera',     color: 'var(--resource-neutral)' },
+  { re: /meta ads/i,                               label: 'Meta Ads', icon: 'megaphone',  color: 'var(--resource-neutral)' },
+];
+const formatoDe = (p) => {
+  const titulo = String((p && p.title) || '');
+  const f = FORMATOS.find(x => x.re.test(titulo));
+  return f ? themed({ id: (p && p.type) || 'other', label: f.label, icon: f.icon, color: f.color }) : getType(p && p.type);
+};
 const getStatus = (id) => themed(
   (window.FRAME_KANBAN_COLUMNS || []).find(s => s.id === id)
   || STATUSES.find(s => s.id === id)
@@ -802,7 +821,7 @@ Object.assign(window, {
   USERS, PROJECT_TYPES, STATUSES, PRIORITIES, SEED_PROJECTS, COVER_IMAGES,
   TRASH_RETENTION_DAYS, TRASH_RETENTION_MS,
   TODAY, d,
-  getUser, getType, getStatus, getPrio,
+  getUser, getType, formatoDe, getStatus, getPrio,
   resolveThemeColor,
   fmtMoney, fmtDate, fmtDateLong, daysUntil, relativeTime, progressOf,
   localISO, normalizeProject, normalizeClient, normalizeMember,

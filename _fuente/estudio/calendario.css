@@ -26,6 +26,8 @@
 .cal-chip:hover { background: color-mix(in srgb, var(--tono) 22%, transparent); }
 .cal-chip:active { transform: scale(.98); }
 .cal-chip-punto { width: 8px; height: 8px; flex-shrink: 0; border-radius: 50%; background: var(--tono); }
+.cal-chip-icono { display: inline-flex; flex-shrink: 0; }
+.cal-chip.hecha .cal-chip-icono { opacity: .55; }
 .cal-chip-texto { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
 .cal-chip.tarde { --tono: var(--danger); background: color-mix(in srgb, var(--danger) 14%, transparent); color: color-mix(in srgb, var(--danger) 65%, white); }
 .cal-chip.tarde:hover { background: color-mix(in srgb, var(--danger) 22%, transparent); }

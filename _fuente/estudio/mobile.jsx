@@ -87,7 +87,7 @@ const cargarModulo = (archivo, comprobar) => {
 // alrededor, y en el teléfono se ven pocas a la vez.
 const MobileCard = ({ project, onOpen, previewFields = {} }) => {
   const pf      = previewFields;
-  const tipo    = getType(project.type);
+  const tipo    = formatoDe(project);
   const estado  = getStatus(project.status);
   const counter = deliveryCounter(project);
 

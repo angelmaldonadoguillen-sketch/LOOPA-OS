@@ -148,7 +148,7 @@ const useCardMotion = (ref) => {
 const ProjectCardMini = ({ project, onClick, draggable, onDragStart, onDragEnd, dragging, compact, onDelete, onDuplicate, onToggleFavorite, previewFields = {} }) => {
   const editing = React.useContext(CardEditingContext);
   const pf = editing && !editing.shared ? { ...previewFields, responsables: false, presupuesto: false } : previewFields;
-  const t = getType(project.type);
+  const t = formatoDe(project);
   const origen = boardOrigin(project);
   const progress = progressOf(project);
   const [confirmDel, setConfirmDel] = React.useState(false);
@@ -193,7 +193,7 @@ const ProjectCardMini = ({ project, onClick, draggable, onDragStart, onDragEnd, 
               identificador, no decoración a todo el ancho. */}
           {(pf.tipo !== false || pf.estado !== false) && (
             <div className="flex items-center gap-1.5 mb-1" style={{ color: 'var(--text-muted)' }}>
-              <span className="rounded-full flex-shrink-0" style={{ width: 5, height: 5, background: t.color }} />
+              <Icon name={t.icon} size={11} style={{ color: t.color, flexShrink: 0 }} />
               {pf.tipo !== false && <span className="text-[11px] font-medium truncate">{t.label}</span>}
               {pf.estado !== false && (
                 <>
@@ -1051,6 +1051,7 @@ const CalendarView = ({ projects, onOpenProject, onDeleteProject, onDuplicatePro
                   <div className="cal-chips">
                     {visibles.map(p => {
                       const st = getStatus(p.status);
+                      const fm = formatoDe(p);
                       const cerrada = isClosed(p);
                       const vencida = !cerrada && p.deadline && daysUntil(p.deadline) < 0;
                       // «Christian Padilla · Historias 1/12» → «Historias 1/12»: el cliente va en el detalle.
@@ -1069,7 +1070,7 @@ const CalendarView = ({ projects, onOpenProject, onDeleteProject, onDuplicatePro
                           onClick={() => !dragging && onOpenProject(p.id)}
                           title={detalle}
                         >
-                          <span className="cal-chip-punto" />
+                          <span className="cal-chip-icono" style={{ color: fm.color }} title={fm.label}><Icon name={fm.icon} size={11} /></span>
                           <span className="cal-chip-texto">{titulo}</span>
                           {cerrada && <Icon name="check" size={10} />}
                         </button>
@@ -1116,7 +1117,7 @@ const WeekCard = ({ project, calendarDate, onClick, draggable, onDragStart, onDr
   const editing = React.useContext(CardEditingContext);
   const pf = editing && !editing.shared ? { ...previewFields, responsables: false, presupuesto: false } : previewFields;
   const [confirmDel, setConfirmDel] = React.useState(false);
-  const t        = getType(project.type);
+  const t        = formatoDe(project);
   const st       = getStatus(project.status);
   const days     = daysUntil(project.deadline);
   const urgent = isUrgent(project);
@@ -1141,7 +1142,7 @@ const WeekCard = ({ project, calendarDate, onClick, draggable, onDragStart, onDr
         {/* Fila tipo + urgencia + botones de acción */}
         <div className="frame-card-head flex items-start justify-between gap-1 min-w-0">
           <div className="frame-card-badges flex items-center gap-1 min-w-0">
-            {pf.tipo !== false && <TypePill type={project.type} />}
+            {pf.tipo !== false && <TypePill type={project.type} project={project} />}
             {pf.prioridad !== false && urgent && (
               <span className="text-[10px] font-bold px-1.5 py-0.5 rounded" style={{ background: 'var(--warn-soft-2)', color: 'var(--warn)' }}>Urgente</span>
             )}
@@ -1501,7 +1502,7 @@ const GalleryAddCard = ({ onCreate }) => {
 const GalleryCard = ({ project, onClick, onDelete, onDuplicate, onToggleFavorite, previewFields = {} }) => {
   const editing = React.useContext(CardEditingContext);
   const pf = editing && !editing.shared ? { ...previewFields, responsables: false, presupuesto: false } : previewFields;
-  const t = getType(project.type);
+  const t = formatoDe(project);
   const origen = boardOrigin(project);
   const progress = progressOf(project);
   const counter  = deliveryCounter(project);
@@ -1529,7 +1530,7 @@ const GalleryCard = ({ project, onClick, onDelete, onDuplicate, onToggleFavorite
         )}
         <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/10 to-transparent"></div>
         <div className="absolute top-3 left-3 right-3 flex items-start justify-between gap-2">
-          {pf.tipo !== false && <TypePill type={project.type} />}
+          {pf.tipo !== false && <TypePill type={project.type} project={project} />}
           <div className="flex items-center gap-1.5 ml-auto">
             {/* Sin badge URGENTE: el contador de entrega, abajo, ya dice
                 cuánto falta y con cuánta urgencia. Dos avisos del mismo hecho
@@ -1640,7 +1641,7 @@ const GalleryCard = ({ project, onClick, onDelete, onDuplicate, onToggleFavorite
 
 // ── LIST VIEW ───────────────────────────────────────────────────
 const ListRow = ({ p, onOpenProject, onDeleteProject, onDuplicateProject, onToggleFavorite }) => {
-  const t = getType(p.type);
+  const t = formatoDe(p);
   const progress = progressOf(p);
   const counter  = deliveryCounter(p);
   const [confirmDel, setConfirmDel] = React.useState(false);
@@ -1667,7 +1668,7 @@ const ListRow = ({ p, onOpenProject, onDeleteProject, onDuplicateProject, onTogg
         </div>
       </td>
       <td className="px-3 py-3 text-[var(--text-dim)]">{p.client}</td>
-      <td className="px-3 py-3"><TypePill type={p.type} /></td>
+      <td className="px-3 py-3"><TypePill type={p.type} project={p} /></td>
       <td className="px-3 py-3"><StatusPill status={p.status} /></td>
       <td className="px-3 py-3"><AvatarStack ids={p.assignees} size={20} max={3} /></td>
       {/* La fecha con dos badges al lado (URG / VENC) decía tres veces lo

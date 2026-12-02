@@ -222,8 +222,8 @@ const TypeDropdownContent = ({ allTypes, currentType, onSelect, onCreateCustomTy
   );
 };
 
-const TypePill = ({ type, size = 'sm', solid = false }) => {
-  const t = getType(type);
+const TypePill = ({ type, project, size = 'sm', solid = false }) => {
+  const t = project ? formatoDe(project) : getType(type);
   if (!t) return null;
   const px = size === 'sm' ? 'px-2 py-0.5 text-[11px]' : 'px-2.5 py-1 text-xs';
   return (
