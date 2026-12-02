@@ -150,3 +150,11 @@ test('ficha: los costos del catálogo sobre una venta ya hecha (sin tocar fechas
   assert.equal(F.enCurso('2026-12-15', '2026-12-16'), false);
   assert.equal(F.enCurso('', '2026-12-16'), false);
 });
+
+test('ficha: un paquete de uso interno se vende a L 0; sin la marca, el precio sigue siendo obligatorio', () => {
+  const f = F.normalizarFicha({ abierto: true, duracion: { cantidad: 1, unidad: 'meses' } });
+  assert.deepEqual(F.faltantes({ nombre: 'Plan TOONED', precio: 0, interno: true, ficha: f }), []);
+  assert.deepEqual(F.faltantes({ nombre: 'Plan TOONED', precio: 0, ficha: f }), ['precio']);
+  assert.deepEqual(F.faltantes({ nombre: 'Plan TOONED', precio: -5, interno: true, ficha: f }), ['precio']);
+  assert.deepEqual(F.faltantes({ nombre: 'Plan TOONED', precio: 900, interno: true, ficha: f }), []);
+});

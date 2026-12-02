@@ -195,7 +195,11 @@ var LoopaFicha = (function () {
     var f = servicio && esObj(servicio.ficha) ? normalizarFicha(servicio.ficha) : null;
     var out = [];
     if (!servicio || !txt(servicio.nombre)) out.push('nombre');
-    if (!(Number(servicio && servicio.precio) > 0)) out.push('precio');
+    // Uso interno (Ángel, 2026-12-01): un paquete para la empresa propia se vende
+    // a L 0. Sólo con la marca «interno»; sin ella el precio sigue siendo obligatorio.
+    var precio = Number(servicio && servicio.precio);
+    var gratisInterno = servicio && servicio.interno === true && precio === 0;
+    if (!(precio > 0) && !gratisInterno) out.push('precio');
     // Abierto: con nombre, precio y duración ya se vende (no hay entregas ni proceso).
     if (f && f.abierto) return out;
     if (!f || !f.entregables.length) out.push('qué incluye');

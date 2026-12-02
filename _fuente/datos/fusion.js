@@ -105,6 +105,7 @@ const LoopaFusion = (function () {
       creado: doc.createdAt || '',
       modelo: doc.modelo,
       recomendado: doc.recomendado,
+      ...(doc.interno === true ? { interno: true } : {}),
       clienteIdEspecial: doc.specialClientId || '',
       // Ficha del producto (qué incluye, patrón, proceso, costos): null en los viejos.
       ficha: doc.ficha || null,
@@ -223,7 +224,7 @@ const LoopaFusion = (function () {
   // de ese producto (lo elige quien guarda; ver aplicarCostosAVentas).
   const operacionServicio = (s, { aplicarCostosEnCurso = false } = {}) => ({
     fn: 'loopaSaveService',
-    data: { ...(aplicarCostosEnCurso ? { aplicarCostosEnCurso: true } : {}), service: { id: s.id, nombre: s.nombre, categoria: s.categoria, unidad: s.unidad, modelo: s.modelo, descripcion: s.descripcion || '', precio: num(s.precio), costo: num(s.costo), activo: s.activo !== false, recomendado: s.recomendado === true, ...(s.modelo === 'especial' ? { specialClientId: s.clienteIdEspecial || '' } : {}), ...(s.ficha ? { ficha: s.ficha } : {}), ...(s.clase ? { clase: s.clase } : {}), ...(s.item ? { item: s.item } : {}) } },
+    data: { ...(aplicarCostosEnCurso ? { aplicarCostosEnCurso: true } : {}), service: { id: s.id, nombre: s.nombre, categoria: s.categoria, unidad: s.unidad, modelo: s.modelo, descripcion: s.descripcion || '', precio: num(s.precio), costo: num(s.costo), activo: s.activo !== false, recomendado: s.recomendado === true, interno: s.interno === true, ...(s.modelo === 'especial' ? { specialClientId: s.clienteIdEspecial || '' } : {}), ...(s.ficha ? { ficha: s.ficha } : {}), ...(s.clase ? { clase: s.clase } : {}), ...(s.item ? { item: s.item } : {}) } },
   });
 
   const operacionCliente = (c) => ({ fn: 'loopaSaveClient', data: { client: clienteParaServidor(c, c.id) } });

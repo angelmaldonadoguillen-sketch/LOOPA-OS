@@ -318,7 +318,7 @@ const saveService = asCall(async (store, auth, data, { now = () => new Date().to
     const commercial = {
       nombre: texto(s.nombre), categoria: texto(s.categoria, 80) || 'Otro', unidad: texto(s.unidad, 40) || 'proyecto', modelo: s.modelo,
       descripcion: texto(s.descripcion, 2000), precio, costo, activo: s.activo !== false,
-      recomendado: s.modelo === 'plan' && s.recomendado === true, specialClientId,
+      recomendado: s.modelo === 'plan' && s.recomendado === true, interno: s.interno === true, specialClientId,
       ...(ficha ? { ficha } : {}),
       ...(clase ? { clase } : {}),
       ...(item ? { item } : {}),

@@ -1658,7 +1658,7 @@ function ServicioForm({ servicio, servicios, clientes, categorias, stats, onClos
     nombre: servicio.nombre || '', categoria: servicio.categoria || categorias[0] || 'Otro', unidad: servicio.unidad || 'proyecto',
     precio: servicio.precio != null ? String(servicio.precio) : '',
     descripcion: servicio.descripcion || '', activo: servicio.activo !== false,
-    modelo: modeloServicio(servicio), recomendado: servicio.recomendado === true, clienteIdEspecial: servicio.clienteIdEspecial || '',
+    modelo: modeloServicio(servicio), recomendado: servicio.recomendado === true, interno: servicio.interno === true, clienteIdEspecial: servicio.clienteIdEspecial || '',
     ficha: servicio.ficha ? LoopaFicha.normalizarFicha(servicio.ficha) : fichaVacia(),
   }));
   const set = (k) => (e) => setD(x => ({ ...x, [k]: e.target.value }));
@@ -1668,7 +1668,7 @@ function ServicioForm({ servicio, servicios, clientes, categorias, stats, onClos
   const ofertaValida = !!d.nombre.trim() && !dup;
   const alcanceValido = d.modelo !== 'especial' || !!d.clienteIdEspecial;
   const fichaLimpia = esPaquete ? LoopaFicha.resolverPaquete(d.ficha, itemsPorId).ficha : LoopaFicha.normalizarFicha(d.ficha);
-  const borrador = { nombre: d.nombre, precio: num(d.precio), ficha: { ...fichaLimpia, entregables: fichaLimpia.entregables.filter(e => !esPaquete || e.itemId) } };
+  const borrador = { nombre: d.nombre, precio: num(d.precio), interno: d.interno === true, ficha: { ...fichaLimpia, entregables: fichaLimpia.entregables.filter(e => !esPaquete || e.itemId) } };
   // El paquete no tiene paso «Proceso»: cada ítem trae el suyo.
   const steps = (esPaquete
     ? [{ n: '01', t: 'Paquete', p: 1 }, { n: '02', t: 'Qué incluye', p: 2 }, { n: '03', t: 'Utilidad', p: 4 }]
@@ -1694,6 +1694,7 @@ function ServicioForm({ servicio, servicios, clientes, categorias, stats, onClos
       // La unidad sale de la duración: un paquete de meses se cobra por mes.
       unidad: fichaLimpia.duracion.unidad === 'meses' ? 'mes' : d.unidad,
       recomendado: d.modelo === 'plan' && d.recomendado === true,
+      interno: d.interno === true,
       clienteIdEspecial: d.modelo === 'especial' ? d.clienteIdEspecial : '',
       ficha: esPaquete ? { ...fichaLimpia, entregables: fichaLimpia.entregables.filter(e => e.itemId) } : fichaLimpia,
       ...(esPaquete ? { clase: 'paquete' } : {}),
@@ -1792,6 +1793,14 @@ function ServicioForm({ servicio, servicios, clientes, categorias, stats, onClos
                 </div>
               </div>
             )}
+            <div className="field">
+              <label>Uso</label>
+              <div className="segmented" style={{ alignSelf: 'flex-start' }}>
+                <button className={d.interno ? '' : 'on'} onClick={() => setD(x => ({ ...x, interno: false }))}>Para clientes</button>
+                <button className={d.interno ? 'on' : ''} onClick={() => setD(x => ({ ...x, interno: true }))}>Interno · sin costo</button>
+              </div>
+              {d.interno && <div className="hint">Para tu propia empresa: se puede vender a L 0.</div>}
+            </div>
             {d.modelo === 'especial' && (
               <div className="field" style={{ gridColumn: '1 / -1' }}>
                 <label>Cliente del acuerdo <span className="req">*</span></label>
@@ -3338,6 +3347,7 @@ function App({ onLogout, usuarioFusion = null }) {
       precio: num(d.precio), costo: num(d.costo), descripcion: (d.descripcion || '').trim(), activo: true, creado: today(),
       modelo: d.modelo || (d.unidad === 'mes' ? 'plan' : d.unidad === 'pieza' ? 'unitario' : 'proyecto'),
       recomendado: d.modelo === 'plan' && d.recomendado === true,
+      interno: d.interno === true,
       clienteIdEspecial: d.modelo === 'especial' ? (d.clienteIdEspecial || '') : '',
       ...(d.ficha ? { ficha: d.ficha } : {}),
       ...(d.clase ? { clase: d.clase } : {}),
