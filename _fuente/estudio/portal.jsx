@@ -120,7 +120,7 @@ const buildClientPortalDocument = (client, projects, workspace, published = clie
     clientName: String(client.name || 'Cliente'),
     clientInitials: String(client.initials || String(client.name || 'Cliente').slice(0, 2).toUpperCase()).slice(0, 4),
     clientColor: String(client.color || 'var(--resource-blue)').slice(0, 64),
-    studioName: String(workspace?.name || 'LOOPA'),
+    studioName: String(workspace?.name || 'Axioma Latam'),
     studioAvatar: String(workspace?.members?.[workspace?.ownerId]?.avatar || ''),
     published: published === true,
     updatedAt: new Date().toISOString(),

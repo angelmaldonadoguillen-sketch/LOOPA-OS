@@ -356,7 +356,7 @@ const LoopaResultados = (function () {
     if (col.inversion < 0) avisos.push('No encontré la columna «Importe gastado».');
     const monedaEnc = col.inversion >= 0 ? (crudos[col.inversion].match(/\(([A-Z]{3})\)/) || [])[1] : null;
     const moneda = MONEDAS.includes(monedaEnc) ? monedaEnc : (monedaEnc ? null : 'USD');
-    if (monedaEnc && !MONEDAS.includes(monedaEnc)) avisos.push(`La moneda ${monedaEnc} no está en LOOPA (USD o HNL).`);
+    if (monedaEnc && !MONEDAS.includes(monedaEnc)) avisos.push(`La moneda ${monedaEnc} no está en Axioma (USD o HNL).`);
     const leer = (fila, k) => (col[k] >= 0 ? fila[col[k]] : undefined);
     const anuncios = [];
     let inicio = null, fin = null;

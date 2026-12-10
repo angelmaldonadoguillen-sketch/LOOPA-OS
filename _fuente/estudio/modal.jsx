@@ -1401,7 +1401,7 @@ const ProjectModal = ({ project, onClose, onUpdate, onDelete, onSetWorkspaceVisi
                         value={project.deadline}
                         onChange={(e) => updField('deadline')(e.target.value)}
                         disabled={deVenta}
-                        title={deVenta ? 'La fija la venta en LOOPA; se mueve junto con la fecha de trabajo' : undefined}
+                        title={deVenta ? 'La fija la venta en Ventas; se mueve junto con la fecha de trabajo' : undefined}
                         className="tf-fecha"
                         style={{ colorScheme: 'var(--color-scheme)' }}
                       />
@@ -1413,7 +1413,7 @@ const ProjectModal = ({ project, onClose, onUpdate, onDelete, onSetWorkspaceVisi
                 <div className="tf-prop">
                   <span className="tf-prop-k">Cliente</span>
                   {deVenta ? (
-                    <div className="tf-prop-v sin-borde" title="El cliente lo fija la venta en LOOPA">{project.client || 'Sin cliente'}</div>
+                    <div className="tf-prop-v sin-borde" title="El cliente lo fija la venta en Ventas">{project.client || 'Sin cliente'}</div>
                   ) : (
                     <div className="tf-prop-v sin-borde">
                       <ClientAutocomplete value={project.client} onChange={updField('client')} clients={clients} onCreateClient={onCreateClient} />

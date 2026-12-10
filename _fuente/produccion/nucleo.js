@@ -230,7 +230,7 @@ const LoopaProduccion = (function () {
     if (unknown.length) return editError('field_not_editable', `Campos no editables: ${unknown.join(', ')}`);
     const fromSale = task.sourceSystem === 'loopa';
     if (fromSale && Object.prototype.hasOwnProperty.call(patch, 'deadline') && patch.deadline !== task.deadline) {
-      return editError('deadline_locked', 'La entrega la fija la venta: se cambia editando la venta en LOOPA');
+      return editError('deadline_locked', 'La entrega la fija la venta: se cambia editando la venta en Ventas');
     }
     if (Object.prototype.hasOwnProperty.call(patch, 'sessionDate') && !isDay(patch.sessionDate)) {
       return editError('session_invalid', 'El día de trabajo debe ser una fecha válida');
@@ -465,7 +465,7 @@ const LoopaProduccion = (function () {
   // forma que buildClientPortalDocument de FRAME (las reglas validan esas
   // claves exactas). Nunca lleva comentarios, responsables, importes ni
   // datos internos. `now` reemplaza al new Date() interno.
-  function buildPortalDocument({ client, tasks, allClients, workspace, published, columns, customTypes, now, studioName = 'LOOPA' }) {
+  function buildPortalDocument({ client, tasks, allClients, workspace, published, columns, customTypes, now, studioName = 'Axioma Latam' }) {
     const isPublished = (published === undefined ? client.portalPublished === true : published) === true;
     const columnas = columns && columns.length ? columns : STATUSES;
     const fases = columnas.map(c => c.id);

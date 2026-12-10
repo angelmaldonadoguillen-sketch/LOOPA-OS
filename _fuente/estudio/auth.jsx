@@ -278,7 +278,7 @@ const LoginScreen = () => {
         </div>
 
         <p className="text-center text-[11px] text-[var(--text-muted)] mt-5">
-          LOOPA · {new Date().getFullYear()}
+          Axioma Latam · {new Date().getFullYear()}
         </p>
       </div>
     </div>

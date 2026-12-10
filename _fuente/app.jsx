@@ -441,13 +441,13 @@ function Icon({ name, size = 16 }) {
   }
 }
 
-// Logo oficial. Compacto (logo-loopa.svg) en el menú; "largo" (logo-loopa-largo.svg,
-// loop extendido) en acceso y carga. Toma el color del texto que lo rodea.
-// "corto": sólo la L y el loop, para la barra lateral plegada.
+// Logo oficial de Axioma Latam (logo-axioma.svg): el lockup en el menú, el acceso y
+// la carga. Toma el color del texto que lo rodea. "corto": sólo el isotipo, para la
+// barra lateral plegada.
 function LoopaMark({ height = 30, largo = false, corto = false }) {
-  const L0 = (largo ? window.LOOPA_SVG_LARGO : window.LOOPA_SVG) || { viewBox: largo ? '0 0 487.99 31.12' : '0 0 201.77 31.12', inner: '' };
+  const L0 = (largo ? window.LOOPA_SVG_LARGO : window.LOOPA_SVG) || { viewBox: '0 0 583.41 109.29', corto: '0 0 109.3 109.29', inner: '' };
   return (
-    <svg viewBox={corto ? '0 0 102 31.12' : L0.viewBox} height={height} style={{ display: 'block', fill: 'currentColor', maxWidth: '100%' }} aria-label="LOOPA"
+    <svg viewBox={corto ? (L0.corto || L0.viewBox) : L0.viewBox} height={height} style={{ display: 'block', fill: 'currentColor', maxWidth: '100%' }} aria-label="Axioma Latam"
       dangerouslySetInnerHTML={{ __html: L0.inner }} />
   );
 }
@@ -860,7 +860,7 @@ function PasoServicios({ cliente, servicios, stats, categorias, items, addItem, 
         <div className="panel-body">
           {items.length === 0 ? (
             <div className="mono dim" style={{ fontSize: 'var(--fs-s)', textAlign: 'center', padding: '28px 8px', lineHeight: 1.8 }}>
-              Tocá un producto para agregarlo.<br />Elegí cuándo empieza y LOOPA arma el calendario.
+              Tocá un producto para agregarlo.<br />Elegí cuándo empieza y Axioma arma el calendario.
             </div>
           ) : items.map((i, idx) => {
             const f = i.ficha ? LoopaFicha.normalizarFicha(i.ficha) : null;
@@ -1092,7 +1092,7 @@ function Ventas({ ventas, config, onUpdate, onDelete, onDuplicate, onAbono, focu
   };
 
   const exportCSV = () => {
-    downloadCSV(`loopa-ventas-${today()}.csv`,
+    downloadCSV(`axioma-ventas-${today()}.csv`,
       ['Venta', 'Fecha', 'Cliente', 'Empresa', 'Teléfono', 'Email', 'Canal', 'Servicios', 'Categorías', 'Subtotal', 'Descuento', 'Total', 'Costos', 'Comisión', 'Ganancia', 'Cobrado', 'Saldo', 'Pago', 'Método', 'Estado', 'Entrega', 'Nota'],
       sorted.map(v => [
         v.n, v.fecha, v.cliente, v.empresa, v.telefono, v.email, v.canal,
@@ -1894,7 +1894,7 @@ function Clientes({ clientes, ventas, config, onSave, onDelete, onNuevaVenta, on
   const SortIcon = ({ col }) => sort.col !== col ? null : <span style={{ marginLeft: 4, fontSize: 'var(--fs-s)', color: 'var(--accent)' }}>{sort.dir === 'asc' ? '▲' : '▼'}</span>;
   const saldoTotal = Object.values(resumen).reduce((a, r) => a + r.saldo, 0);
 
-  const exportCSV = () => downloadCSV(`loopa-clientes-${today()}.csv`,
+  const exportCSV = () => downloadCSV(`axioma-clientes-${today()}.csv`,
     ['Nombre', 'Empresa', 'Teléfono', 'Email', 'Canal', 'Ventas', 'Total comprado', 'Saldo pendiente', 'Última compra', 'Notas'],
     sorted.map(c => { const r = resumen[c.id] || {}; return [c.nombre, c.empresa, c.telefono, c.email, c.canal, r.ventas || 0, r.total || 0, r.saldo || 0, r.ultima || '', c.notas]; }));
 
@@ -2400,7 +2400,7 @@ function Gastos({ gastos, setGastos, config, setConfig }) {
   const totalPeriodo = totalVar + fijoM * meses;
   const PERIODOS = [['mes', 'Este mes'], ['mes-ant', 'Mes anterior'], ['año', 'Este año'], ['todo', 'Todo']];
 
-  const exportar = () => downloadCSV(`loopa-gastos-${periodo}-${today()}.csv`,
+  const exportar = () => downloadCSV(`axioma-gastos-${periodo}-${today()}.csv`,
     ['Fecha', 'Concepto', 'Tipo', 'Monto', 'Clase', 'Nota'],
     [
       ...varsPeriodo.map(g => [g.fecha, g.concepto, g.categoria, num(g.monto), 'Variable', g.nota || '']),
@@ -2413,7 +2413,7 @@ function Gastos({ gastos, setGastos, config, setConfig }) {
         <div>
           <div className="page-kicker">Operación</div>
           <div className="page-title">Gastos</div>
-          <div className="page-desc">Lo que cuesta mover LOOPA; se resta en Métricas para llegar a la ganancia neta. Tocá cualquier gasto para editarlo.</div>
+          <div className="page-desc">Lo que cuesta mover Axioma; se resta en Métricas para llegar a la ganancia neta. Tocá cualquier gasto para editarlo.</div>
         </div>
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
           <button className={`btn${verTipos ? ' primary' : ''}`} onClick={() => setVerTipos(v => !v)}><Icon name="tag" size={12} /> Tipos de gasto · {tipos.length}</button>
@@ -2552,7 +2552,7 @@ function Configuracion({ config, setConfig, allData, onImport, showToast }) {
   const delFrom = (key, v) => upd({ [key]: config[key].filter(x => x !== v) });
 
   const exportJSON = () => {
-    downloadFile(`loopa-respaldo-${today()}.json`, JSON.stringify({ app: 'LOOPA OS', version: 1, exportado: new Date().toISOString(), ...allData }, null, 2), 'application/json');
+    downloadFile(`axioma-respaldo-${today()}.json`, JSON.stringify({ app: 'LOOPA OS', version: 1, exportado: new Date().toISOString(), ...allData }, null, 2), 'application/json');
     showToast('✓ Respaldo descargado');
   };
   const importJSON = (e) => {
@@ -2565,7 +2565,7 @@ function Configuracion({ config, setConfig, allData, onImport, showToast }) {
         if (!Array.isArray(d.ventas) || !Array.isArray(d.servicios)) throw new Error('formato');
         uiConfirm({ title: 'Restaurar respaldo', message: `Reemplaza TODO lo actual por el respaldo:\n${d.ventas.length} ventas · ${d.servicios.length} tipos · ${(d.clientes || []).length} clientes\n\nDescargá un respaldo actual antes si tenés dudas.`, confirmLabel: 'Reemplazar todo' })
           .then(ok => { if (ok) onImport(d); });
-      } catch (err) { uiAlert({ title: 'Archivo no válido', message: 'No parece un respaldo de LOOPA OS.' }); }
+      } catch (err) { uiAlert({ title: 'Archivo no válido', message: 'No parece un respaldo de Axioma Latam.' }); }
     };
     reader.readAsText(file);
   };
@@ -2607,7 +2607,7 @@ function Configuracion({ config, setConfig, allData, onImport, showToast }) {
             <div className="field">
               <label>Dónde se guardan los datos</label>
               <div className="mono" style={{ fontSize: 'var(--fs-s)', lineHeight: 1.7, color: window.USE_FB || DATOS_FUSION === 'real' ? 'var(--ok)' : 'var(--warn)' }}>
-                {DATOS_FUSION === 'real' ? '● En la nube de LOOPA · ventas, clientes, servicios, gastos y configuración sincronizados entre tus dispositivos'
+                {DATOS_FUSION === 'real' ? '● En la nube de Axioma · ventas, clientes, servicios, gastos y configuración sincronizados entre tus dispositivos'
                   : DATOS_FUSION ? `● Fusión · todo en ${DATOS_FUSION === 'emulador' ? 'los emuladores de Firebase (gastos y configuración incluidos)' : 'el servidor local; configuración y gastos sólo en este navegador'}` : window.USE_FB ? '● Nube (Firebase) · sincronizado entre dispositivos' : '● Modo local · solo en este navegador'}
               </div>
               {!window.USE_FB && !DATOS_FUSION && <div className="muted" style={{ fontSize: 'var(--fs-s)', lineHeight: 1.6 }}>Para usarlo desde el celular y la compu con los mismos datos, conectá Firebase (instrucciones en <span className="mono">LEEME.md</span>). Mientras tanto, descargá respaldos seguido.</div>}
@@ -2697,7 +2697,7 @@ function LoginScreen() {
   return (
     <div className="login">
       <div style={{ width: 380, maxWidth: '100%', textAlign: 'center' }}>
-        <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 22, color: 'var(--accent)' }}><LoopaMark height={21} largo /></div>
+        <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 22, color: 'var(--accent)' }}><LoopaMark height={38} largo /></div>
         <div className="mono" style={{ fontSize: 'var(--fs-s)', color: 'var(--dim)', marginBottom: 44 }}>{crear ? 'Sumarte al equipo' : 'Acceso privado · cuenta del equipo'}</div>
         <div className={shake ? 'shake' : ''} style={{ background: 'var(--card)', border: `1px solid ${errorMsg ? 'var(--danger)' : 'var(--line)'}`, borderRadius: 18, padding: '32px 28px' }}>
           {crear && <input className="input mono" autoFocus autoComplete="name" placeholder="nombre y apellido" value={nombre} onChange={e => { setNombre(e.target.value); setErrorMsg(''); }} onKeyDown={onKey} style={{ marginBottom: 10 }} />}
@@ -2898,7 +2898,7 @@ class MuroProduccion extends React.Component {
     return (
       <div className="panel" style={{ margin: 24, padding: 20 }}>
         <div className="mono" style={{ color: 'var(--danger)', fontSize: 'var(--fs-s)', marginBottom: 8 }}>Producción no se pudo mostrar</div>
-        <div className="muted" style={{ fontSize: 'var(--fs-s)', marginBottom: 12 }}>El resto de LOOPA sigue funcionando. Probá de nuevo; si se repite, avisá.</div>
+        <div className="muted" style={{ fontSize: 'var(--fs-s)', marginBottom: 12 }}>El resto de Axioma sigue funcionando. Probá de nuevo; si se repite, avisá.</div>
         <button className="btn sm" onClick={() => this.setState({ error: null })}>↺ Reintentar</button>
       </div>
     );
@@ -3023,7 +3023,7 @@ function App({ onLogout, usuarioFusion = null }) {
     const cloudEmpty = !((cloud.ventas?.items || []).length || (cloud.servicios?.items || []).length || (cloud.clientes?.items || []).length);
     uiConfirm({
       title: 'Datos guardados en este equipo',
-      message: `Este navegador tiene datos de cuando LOOPA funcionaba sin nube:\n${nv} ventas · ${ns} tipos de servicio · ${nc} clientes\n\n` +
+      message: `Este navegador tiene datos de cuando Axioma funcionaba sin nube:\n${nv} ventas · ${ns} tipos de servicio · ${nc} clientes\n\n` +
         (cloudEmpty ? '¿Subirlos a la nube para verlos en todos los equipos?' : 'La nube ya tiene datos: se van a sumar sin duplicar (tipos y clientes iguales se unen; si un número de venta ya existe, se le asigna uno nuevo).'),
       confirmLabel: 'Subir a la nube', cancelLabel: 'Ahora no', danger: false,
     }).then(ok => {
@@ -3499,7 +3499,7 @@ function App({ onLogout, usuarioFusion = null }) {
 
   if (!ready) return (
     <div className="boot">
-      <div style={{ color: 'var(--accent)' }}><LoopaMark height={20} largo /></div>
+      <div style={{ color: 'var(--accent)' }}><LoopaMark height={36} largo /></div>
       {loadError ? (
         <>
           <div className="boot-err"><span style={{ color: 'var(--danger)', fontSize: 'var(--fs-m)' }}>✕</span><div><div className="mono" style={{ fontSize: 'var(--fs-s)', color: 'var(--danger)', marginBottom: 4 }}>No se pudieron cargar los datos</div><div className="mono muted" style={{ fontSize: 'var(--fs-s)' }}>{loadError}</div></div></div>
@@ -3520,14 +3520,14 @@ function App({ onLogout, usuarioFusion = null }) {
   if (cuentaEnEspera) return (
     <div className="login">
       <div style={{ width: 420, maxWidth: '100%', textAlign: 'center' }}>
-        <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 22, color: 'var(--accent)' }}><LoopaMark height={21} largo /></div>
+        <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 22, color: 'var(--accent)' }}><LoopaMark height={38} largo /></div>
         <div style={{ background: 'var(--card)', border: '1px solid var(--line)', borderRadius: 18, padding: '32px 28px' }}>
           <div className="mono" style={{ fontSize: 'var(--fs-s)', color: cuentaEnEspera === 'rejected' ? 'var(--danger)' : 'var(--warn)', marginBottom: 12 }}>
             {cuentaEnEspera === 'rejected' ? 'Acceso no aprobado' : 'Esperando aprobación'}
           </div>
           <div className="muted" style={{ fontSize: 'var(--fs-m)', lineHeight: 1.6 }}>
             {cuentaEnEspera === 'rejected'
-              ? 'Tu solicitud no fue aprobada. Si creés que es un error, hablá con quien administra LOOPA.'
+              ? 'Tu solicitud no fue aprobada. Si creés que es un error, hablá con quien administra Axioma.'
               : 'Tu cuenta está creada. Un admin tiene que aprobarla; cuando lo haga, recargá esta página.'}
           </div>
           <div style={{ display: 'flex', gap: 10, justifyContent: 'center', marginTop: 22 }}>
@@ -3685,7 +3685,7 @@ function App({ onLogout, usuarioFusion = null }) {
             <Clientes clientes={clientes} ventas={ventas} config={config} onSave={handleSaveCliente}
               onDelete={(id) => {
                 if (!DATOS_FUSION) { setClientes(prev => prev.filter(c => c.id !== id)); return; }
-                showToast('Con la ficha única los clientes no se borran desde LOOPA', 'err');
+                showToast('Con la ficha única los clientes no se borran desde Axioma', 'err');
               }}
               onNuevaVenta={(c) => goNueva({ cliente: clientePrefill(c) })} onOpenVenta={openVenta} onResultados={(c) => abrirResultados(c.id)} />
           )}
@@ -3740,7 +3740,7 @@ function Root() {
     <div className="boot"><div className="boot-err"><span style={{ color: 'var(--danger)' }}>✕</span><div className="mono muted" style={{ fontSize: 'var(--fs-s)' }}>
       {window.LOOPA_FUSION_REAL === true
         ? 'No se pudo cargar Firebase (¿sin conexión o bloqueado?). Revisá la conexión y recargá la página.'
-        : 'Los datos de la fusión (?datos=fusion) sólo funcionan en este equipo (o con ?servidor=real) y con el SDK de Firebase cargado. Abrí LOOPA sin ?datos=fusion para usarlo como siempre.'}
+        : 'Los datos de la fusión (?datos=fusion) sólo funcionan en este equipo (o con ?servidor=real) y con el SDK de Firebase cargado. Abrí Axioma sin ?datos=fusion para usarlo como siempre.'}
     </div></div></div>
   );
   return <RootConDatos />;

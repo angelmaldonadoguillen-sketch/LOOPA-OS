@@ -155,17 +155,23 @@ for (const [css, set] of [[baseCss, (v) => baseCss = v], [extraCss, (v) => extra
 }
 console.log(`CSS: ${(cssBefore / 1024).toFixed(0)} KB → ${((baseCss.length + extraCss.length) / 1024).toFixed(0)} KB`);
 
-// Logo (logo-loopa.svg): se inyecta sin colores para que tome currentColor
-const logoSvg = fs.readFileSync(path.join(here, 'logo-loopa.svg'), 'utf8');
+// Logo oficial de Axioma Latam (logo-axioma.svg, el lockup de la marca, 2026-12-10;
+// antes logo-loopa.svg). Se inyecta sin colores para que tome currentColor.
+const logoSvg = fs.readFileSync(path.join(here, 'logo-axioma.svg'), 'utf8');
 const viewBox = logoSvg.match(/viewBox="([^"]+)"/)[1];
 const shapes = [...logoSvg.matchAll(/<(path|circle|rect|polygon)\b[^>]*\/>/g)].map(m => m[0].replace(/\s*class="[^"]*"/, ''));
-if (!shapes.length) throw new Error('No se encontraron trazos en logo-loopa.svg');
-const largoSvg = fs.readFileSync(path.join(here, 'logo-loopa-largo.svg'), 'utf8');
+if (!shapes.length) throw new Error('No se encontraron trazos en logo-axioma.svg');
+// El lockup ya es el logo largo: el mismo en el menú, el acceso y la carga.
+const largoSvg = logoSvg;
 const largo = { viewBox: largoSvg.match(/viewBox="([^"]+)"/)[1], inner: [...largoSvg.matchAll(/<(path|circle|rect|polygon)\b[^>]*\/>/g)].map(m => m[0].replace(/\s*class="[^"]*"/, '')).join('') };
-// LOOPA_SVG = logo compacto (menú) · LOOPA_SVG_LARGO = loop largo (acceso y carga)
-const paths = 'window.LOOPA_SVG = ' + JSON.stringify({ viewBox, inner: shapes.join('') }) + ';\nwindow.LOOPA_SVG_LARGO = ' + JSON.stringify(largo) + ';\n';
-// Ícono de app: la "L" + el loop (las dos primeras formas de logo-loopa.svg), que es lo
-// más reconocible del logotipo; "estudio creativo" no se lee a 48 px. La caja se mide sola.
+// LOOPA_SVG = logo del menú · LOOPA_SVG_LARGO = acceso y carga · corto = caja del
+// isotipo dentro del lockup (barra plegada).
+const isoSvg = fs.readFileSync(path.join(here, 'logo-axioma-isotipo.svg'), 'utf8');
+const isotipo = [...isoSvg.matchAll(/<(path|circle|rect|polygon)\b[^>]*\/>/g)].map(m => m[0].replace(/\s*(class|fill)="[^"]*"/g, ''));
+if (!isotipo.length) throw new Error('No se encontraron trazos en logo-axioma-isotipo.svg');
+const corto = isoSvg.match(/viewBox="([^"]+)"/)[1];
+const paths = 'window.LOOPA_SVG = ' + JSON.stringify({ viewBox, corto, inner: shapes.join('') }) + ';\nwindow.LOOPA_SVG_LARGO = ' + JSON.stringify(largo) + ';\n';
+// Ícono de app: el isotipo de Axioma (la palabra no se lee a 48 px). La caja se mide sola.
 function pathBox(d) {
   const t = d.match(/[a-zA-Z]|-?(?:\d+\.?\d*|\.\d+)(?:e-?\d+)?/g); let i = 0, x = 0, y = 0, sx = 0, sy = 0, cmd = '';
   const P = [], n = () => parseFloat(t[i++]), isNum = (v) => v !== undefined && !/^[a-zA-Z]$/.test(v);
@@ -195,9 +201,9 @@ const markBox = (els) => {
   const x0 = Math.min(...xs), y0 = Math.min(...ys), w = Math.max(...xs) - x0, h = Math.max(...ys) - y0, pad = Math.max(w, h) * 0.01;
   return [x0 - pad, y0 - pad, w + 2 * pad, h + 2 * pad].map(v => +v.toFixed(2)).join(' ');
 };
-const mark = shapes.slice(0, 2);
+const mark = isotipo;
 fs.writeFileSync(path.join(OUT, 'icon.svg'),
-  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="104" fill="#121211"/><svg x="72" y="72" width="368" height="368" viewBox="${markBox(mark)}" fill="#f4f4f1">${mark.join('')}</svg></svg>`);
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="104" fill="#121211"/><svg x="72" y="72" width="368" height="368" viewBox="${markBox(mark)}" fill="#EBEBEB">${mark.join('')}</svg></svg>`);
 if (/<\/script/i.test(app)) throw new Error('app.jsx contiene </script>');
 
 // ── JSX compilado al armar ──
@@ -237,13 +243,13 @@ const html = `<!doctype html><!-- LOOPA OS v3.1 · base TOONED OS v2.8 -->
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>LOOPA OS</title>
+<title>Axioma Latam</title>
 <link rel="manifest" href="manifest.json" />
 <meta name="theme-color" content="#121211" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-<meta name="apple-mobile-web-app-title" content="LOOPA OS" />
+<meta name="apple-mobile-web-app-title" content="Axioma Latam" />
 <link rel="apple-touch-icon" href="icon.svg" />
 <link rel="icon" href="icon.svg" type="image/svg+xml" />
 <script>

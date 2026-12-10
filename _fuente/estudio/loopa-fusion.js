@@ -91,7 +91,7 @@
   // Devuelve { ok, project } o { ok: false, reason }.
   function restorableFromTrash(stored, { originId, clientOk }) {
     if (isFromSale(stored) || (typeof stored.id === 'string' && stored.id.startsWith('loopa_'))) {
-      return { ok: false, reason: 'Las tareas de una venta de LOOPA no se restauran desde acá: se archivan en el tablero.' };
+      return { ok: false, reason: 'Las tareas de una venta no se restauran desde acá: se archivan en el tablero.' };
     }
     const project = withoutProvenance(stored);
     // Si la ficha ya no existe (o es de otro tablero), la tarea vuelve sin

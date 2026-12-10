@@ -2563,7 +2563,7 @@ const App = ({ seccion = 'projects', filtro = 'all', barra = null, comercial = n
     // impiden): se archiva, y su trabajo queda como historial de la venta.
     if (window.FrameLoopa.isFromSale(project)) {
       if (project.status !== 'archived') handleUpdateProject({ ...project, status: 'archived' });
-      window.frameToast?.('Las tareas de una venta de LOOPA no se eliminan: quedó archivada.');
+      window.frameToast?.('Las tareas de una venta no se eliminan: quedó archivada.');
       return;
     }
     // 2. Optimistic UI removal
@@ -3054,7 +3054,7 @@ const App = ({ seccion = 'projects', filtro = 'all', barra = null, comercial = n
     const client = state.clients.find(item => item.id === id);
     if (!fusionLista()) return;
     if (window.FrameLoopa.clientHasSales(client)) {
-      window.frameToast?.('Esta ficha tiene ventas en LOOPA: no se elimina.');
+      window.frameToast?.('Esta ficha tiene ventas: no se elimina.');
       return;
     }
     dispatch({ type: 'delete_client', id });

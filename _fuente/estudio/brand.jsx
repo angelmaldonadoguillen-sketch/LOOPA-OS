@@ -29,17 +29,18 @@ const FRAME_WORDMARK_PATHS = [
 const FRAME_WORDMARK_BOX = { x: 61.16, y: 8.26, width: 120.17, height: 30.87 };
 const FRAME_LOGO_BOX = { width: 181.33, height: 47.39 };
 
-// LOOPA (un solo sistema): la marca que se ve es la de LOOPA (window.LOOPA_SVG,
-// el mismo logo del menú). Las piezas de abajo quedan sólo por compatibilidad.
-const MarcaLoopa = ({ size = 24, className = '', label = 'LOOPA' }) => {
-  const L0 = window.LOOPA_SVG || { viewBox: '0 0 201.77 31.12', inner: '' };
+// Un solo sistema: la marca que se ve es la de Axioma Latam (window.LOOPA_SVG, el
+// mismo logo del menú). «corto» = sólo el isotipo. Las piezas de FRAME de abajo
+// quedan sólo por compatibilidad.
+const MarcaLoopa = ({ size = 24, className = '', label = 'Axioma Latam', corto = false }) => {
+  const L0 = window.LOOPA_SVG || { viewBox: '0 0 583.41 109.29', corto: '0 0 109.3 109.29', inner: '' };
   return (
-    <svg viewBox={L0.viewBox} height={Math.round(size * 0.62)} fill="currentColor" className={className}
+    <svg viewBox={corto ? (L0.corto || L0.viewBox) : L0.viewBox} height={Math.round(size * (corto ? 1 : 0.62))} fill="currentColor" className={className}
          role={label ? 'img' : undefined} aria-label={label || undefined} aria-hidden={label ? undefined : 'true'} focusable="false"
          style={{ display: 'inline-block', maxWidth: '100%' }} dangerouslySetInnerHTML={{ __html: L0.inner }} />
   );
 };
-const FrameMark = ({ size = 24, className = '' }) => <MarcaLoopa size={size} className={className} />;
+const FrameMark = ({ size = 24, className = '' }) => <MarcaLoopa size={size} className={className} corto />;
 
 const FrameWordmark = ({ height = 14, className = '', label }) => (
   <svg viewBox={`${FRAME_WORDMARK_BOX.x} ${FRAME_WORDMARK_BOX.y} ${FRAME_WORDMARK_BOX.width} ${FRAME_WORDMARK_BOX.height}`} height={height}

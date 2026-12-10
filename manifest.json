@@ -1,7 +1,7 @@
 {
-  "name": "LOOPA OS",
-  "short_name": "LOOPA",
-  "description": "Sistema de ventas de LOOPA studio",
+  "name": "Axioma Latam",
+  "short_name": "Axioma",
+  "description": "Sistema de ventas y producción de Axioma Latam",
   "start_url": "./",
   "display": "standalone",
   "background_color": "#121211",

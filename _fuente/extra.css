@@ -26,7 +26,7 @@ b, strong { font-weight: 500; }
 .segmented button.on, .chipbtn.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .step:hover:not(.active) { background: #121212; }
 .order-hero { background: #0c0c0b; border-color: var(--accent); }
-.order-hero::before { content: "LOOPA"; color: rgba(var(--accent-rgb), .06); }
+.order-hero::before { content: "AXIOMA"; color: rgba(var(--accent-rgb), .06); }
 .kpi.accent { color: var(--on-accent); }
 .kpi.accent .label, .kpi.accent .unit, .kpi.accent .delta { color: rgba(18,18,17,.65); }
 .sidebar-brand { padding: 14px 18px 10px; }
