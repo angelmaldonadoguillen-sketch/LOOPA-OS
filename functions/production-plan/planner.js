@@ -170,6 +170,8 @@ function expandFichaLine(sale, line, lineIndex, context, out, resolved) {
 function expandLine(sale, line, lineIndex, context, out, resolved) {
   const path = `sale.lines[${lineIndex}]`;
   if (line.ficha) return expandFichaLine(sale, line, lineIndex, context, out, resolved);
+  // Paquete de puntos (ADR-0005): no genera trabajo, acredita saldo al cliente.
+  if (line.snapshot && line.snapshot.puntos) return [];
   const plan = line.executionPlan;
   if (!plan) {
     out.push(issue('line.no_plan', path, `«${line.snapshot.nombre}» se vendió sin plantilla operativa: no genera trabajo`, 'warning'));

@@ -55,6 +55,8 @@ const LoopaFusion = (function () {
         q: line.quantity,
         // Producto con ficha (venta cerrada): su rango y su ficha congelada.
         ...(line.ficha ? { ficha: line.ficha, inicio: line.inicio || '', fin: line.fin || '' } : {}),
+        // Paquete de puntos (ADR-0005): cuántos da cada uno y cuánto duran.
+        ...(line.snapshot.puntos ? { puntos: line.snapshot.puntos } : {}),
       })),
       subtotal: c.subtotal || 0,
       descuento: c.descuento || 0,
@@ -112,6 +114,9 @@ const LoopaFusion = (function () {
       // Ítems y paquetes: qué es (ítem = la pieza) y los datos del ítem.
       ...(doc.clase ? { clase: doc.clase } : {}),
       ...(doc.item ? { item: doc.item } : {}),
+      // Paquete de puntos (ADR-0005): cuántos da y cuánto duran.
+      ...(doc.puntos ? { puntos: doc.puntos } : {}),
+      ...(doc.cobro ? { cobro: doc.cobro } : {}),
       // ¿Genera producción al venderse? (tiene plantilla activa)
       generaProduccion: !!(doc.executionPlan && doc.executionPlan.enabled),
     };
@@ -224,7 +229,7 @@ const LoopaFusion = (function () {
   // de ese producto (lo elige quien guarda; ver aplicarCostosAVentas).
   const operacionServicio = (s, { aplicarCostosEnCurso = false } = {}) => ({
     fn: 'loopaSaveService',
-    data: { ...(aplicarCostosEnCurso ? { aplicarCostosEnCurso: true } : {}), service: { id: s.id, nombre: s.nombre, categoria: s.categoria, unidad: s.unidad, modelo: s.modelo, descripcion: s.descripcion || '', precio: num(s.precio), costo: num(s.costo), activo: s.activo !== false, recomendado: s.recomendado === true, interno: s.interno === true, ...(s.modelo === 'especial' ? { specialClientId: s.clienteIdEspecial || '' } : {}), ...(s.ficha ? { ficha: s.ficha } : {}), ...(s.clase ? { clase: s.clase } : {}), ...(s.item ? { item: s.item } : {}) } },
+    data: { ...(aplicarCostosEnCurso ? { aplicarCostosEnCurso: true } : {}), service: { id: s.id, nombre: s.nombre, categoria: s.categoria, unidad: s.unidad, modelo: s.modelo, descripcion: s.descripcion || '', precio: num(s.precio), costo: num(s.costo), activo: s.activo !== false, recomendado: s.recomendado === true, interno: s.interno === true, ...(s.modelo === 'especial' ? { specialClientId: s.clienteIdEspecial || '' } : {}), ...(s.ficha ? { ficha: s.ficha } : {}), ...(s.clase ? { clase: s.clase } : {}), ...(s.item ? { item: s.item } : {}), ...(s.puntos ? { puntos: s.puntos } : {}), ...(s.clase === 'paquete' && s.cobro ? { cobro: s.cobro } : {}) } },
   });
 
   const operacionCliente = (c) => ({ fn: 'loopaSaveClient', data: { client: clienteParaServidor(c, c.id) } });

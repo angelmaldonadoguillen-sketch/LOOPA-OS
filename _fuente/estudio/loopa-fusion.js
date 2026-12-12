@@ -24,9 +24,10 @@
   if (typeof module === 'object' && module.exports) module.exports = api;
   root.FrameLoopa = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
-  // Los mismos 10 campos que protegen las reglas (provenanceKeys()).
+  // Los mismos 11 campos que protegen las reglas (provenanceKeys()). El último,
+  // `modalidad` (ADR-0005), dice de dónde viene la tarjeta: ver LoopaModalidades.
   const PROVENANCE_KEYS = ['sourceSystem', 'sourceSaleId', 'sourceSaleNumber', 'sourceSaleStatus', 'sourceLineIds',
-    'sourceEventId', 'sourceTemplateVersions', 'sourceWorkItems', 'idempotencyKey', 'integration'];
+    'sourceEventId', 'sourceTemplateVersions', 'sourceWorkItems', 'idempotencyKey', 'integration', 'modalidad'];
   // Lo que en una ficha escribe sólo el servidor de LOOPA (y createdAt, que
   // no cambia después de crearse).
   const CLIENT_SERVER_KEYS = ['commercial', 'legacyLoopaIds', 'hasSales', 'createdBy', 'updatedBy', 'createdAt'];

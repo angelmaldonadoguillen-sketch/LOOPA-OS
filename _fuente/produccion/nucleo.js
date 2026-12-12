@@ -195,7 +195,8 @@ const LoopaProduccion = (function () {
     const mias = new Set((columns || []).map(c => c.id));
     const extra = [];
     (tasks || []).forEach(t => {
-      if (!t.status || mias.has(t.status) || extra.some(c => c.id === t.status)) return;
+      // Archivada no es una columna (igual que en estudio/data.jsx).
+      if (!t.status || t.status === 'archived' || mias.has(t.status) || extra.some(c => c.id === t.status)) return;
       extra.push({ id: t.status, label: t.status, color: '#8a8a8e', fromBoardId: '', fromBoard: 'otro tablero' });
     });
     return extra.length ? [...(columns || []), ...extra] : (columns || []);
@@ -539,7 +540,8 @@ const LoopaProduccion = (function () {
       clientName: String(client.name || 'Cliente').slice(0, 200),
       clientInitials: String(client.initials || String(client.name || 'Cliente').slice(0, 2).toUpperCase()).slice(0, 4),
       clientColor: String(client.color || 'var(--resource-blue)').slice(0, 64),
-      studioName: String(ws.name || studioName).slice(0, 200),
+      // El cliente le compra a Axioma Latam: el nombre del tablero es interno.
+      studioName: String(studioName).slice(0, 200),
       studioAvatar: avatarValido,
       published: isPublished,
       updatedAt: String(now),

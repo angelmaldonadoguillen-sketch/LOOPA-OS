@@ -1034,3 +1034,10 @@
 .clientes-otro-tablero b { color:var(--text); font-weight:600; }
 .clientes-otro-tablero button { padding:5px 10px; border-radius:7px; font-size:12px; font-weight:600; background:var(--accent-soft); color:var(--accent); white-space:nowrap; }
 .clientes-otro-tablero button:hover { filter:brightness(1.15); }
+
+/* Origen de la tarjeta (ADR-0005): venta y puntos, una marca suave por tarjeta. */
+.origen-chips { display:flex; flex-wrap:wrap; gap:4px; }
+.origen-chip { display:inline-flex; align-items:center; gap:4px; }
+.origen-chip svg { flex-shrink:0; }
+.paquete-chip.origen-chip.venta { background:var(--surface-3); color:var(--text-dim); border-color:transparent; }
+.paquete-chip.origen-chip.puntos { background:color-mix(in srgb, var(--ok) 14%, transparent); color:var(--ok); border-color:transparent; font-variant-numeric:tabular-nums; }

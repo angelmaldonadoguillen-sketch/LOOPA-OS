@@ -47,6 +47,20 @@ exports.loopaAddPayment = callable('loopaAddPayment', server.addPayment);
 exports.loopaRemovePayment = callable('loopaRemovePayment', server.removePayment);
 exports.loopaSaveClient = callable('loopaSaveClient', server.saveClient);
 exports.loopaSaveService = callable('loopaSaveService', server.saveService);
+// Sistema de puntos (ADR-0005).
+exports.loopaPointsInfo = callable('loopaPointsInfo', server.pointsInfo);
+exports.loopaPointsAdjust = callable('loopaPointsAdjust', server.pointsAdjust);
+exports.loopaPointsOrder = callable('loopaPointsOrder', server.pointsOrder);
+exports.loopaPointsRefund = callable('loopaPointsRefund', server.pointsRefund);
+exports.loopaPointsCatalog = callable('loopaPointsCatalog', server.pointsCatalog);
+// Pedidos con puntos: el equipo los agenda o los devuelve…
+exports.loopaPointsSchedule = callable('loopaPointsSchedule', server.pointsSchedule);
+exports.loopaPointsReturn = callable('loopaPointsReturn', server.pointsReturn);
+// …y el cliente los arma desde su portal, sin sesión: la llave es el enlace
+// del portal (frame_client_portals/{token} publicado).
+exports.loopaPortalPoints = callable('loopaPortalPoints', server.portalPoints);
+exports.loopaPortalOrder = callable('loopaPortalOrder', server.portalOrder);
+exports.loopaPortalCancel = callable('loopaPortalCancel', server.portalCancel);
 
 // El outbox: cada evento nuevo se procesa enseguida (y la cola de su venta).
 // Sin retry automático: si falla, el evento queda pendiente o con backoff y

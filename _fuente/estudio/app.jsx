@@ -507,7 +507,8 @@ const WorkspaceSwitcher = ({ state, dispatch, onCreateTeam, onDeleteWorkspace, o
             )}
           </div>
 
-          <div className="p-1.5 hair-t">
+          {/* Crear tableros: sólo con el permiso «Tableros e invitaciones». */}
+          {onCreateTeam && <div className="p-1.5 hair-t">
             {creating ? (
               <div className="px-1 py-0.5">
                 <input
@@ -542,7 +543,7 @@ const WorkspaceSwitcher = ({ state, dispatch, onCreateTeam, onDeleteWorkspace, o
                 Crear tablero de equipo
               </button>
             )}
-          </div>
+          </div>}
           </>}
         </div>
       )}
@@ -827,6 +828,7 @@ const NotificationPanel = ({ notifications, team = [], onMarkRead, onMarkAllRead
     if (type === 'comment')          return 'message';
     if (type === 'status')           return 'zap';
     if (type === 'approval_request') return 'users';
+    if (type === 'pedido')           return 'coin';
     return 'bell';
   };
 
@@ -942,6 +944,8 @@ const NotificationPanel = ({ notifications, team = [], onMarkRead, onMarkAllRead
                     onClick={() => {
                       onMarkRead(n.id);
                       if (n.projectId) { onOpenProject(n.projectId); setOpen(false); }
+                      // Un pedido con puntos del portal: a la bandeja Pedidos de Axioma.
+                      else if (n.type === 'pedido' && window.loopaIrA) { window.loopaIrA('pedidos'); setOpen(false); }
                     }}
                     className={`w-full text-left flex items-start gap-3 px-4 py-3 border-b border-app hover:bg-[var(--surface-2)] transition-colors last:border-b-0 ${!n.read ? 'bg-[var(--accent-soft)]' : ''}`}
                   >
@@ -971,7 +975,7 @@ const NotificationPanel = ({ notifications, team = [], onMarkRead, onMarkAllRead
 };
 
 // ── Header ──────────────────────────────────────────────────────
-const Header = ({ columns = [], state, dispatch, filteredCount, notifications, onMarkRead, onMarkAllRead, onOpenProject, onApproveUser, onRejectUser, onPinView }) => {
+const Header = ({ columns = [], state, dispatch, filteredCount, notifications, onMarkRead, onMarkAllRead, onOpenProject, onApproveUser, onRejectUser, onPinView, puedeCrear = true }) => {
   // Se calcula acá y no se recibe de App: el filtro por responsable tiene que
   // ofrecer a los miembros del tablero abierto, no a los de la plataforma.
   const activeWs  = state.workspaces.find(w => w.id === state.activeWorkspaceId);
@@ -1017,6 +1021,10 @@ const Header = ({ columns = [], state, dispatch, filteredCount, notifications, o
     { id: 'assigned', label: 'Con responsable' },
     { id: 'has_deliverables', label: 'Con entregables' },
     { id: 'no_deliverables', label: 'Sin entregables' },
+    // Origen de la tarjeta (ADR-0005).
+    { id: 'origen_normal', label: 'Origen: normal' },
+    { id: 'origen_venta', label: 'Origen: venta' },
+    { id: 'origen_puntos', label: 'Origen: puntos' },
   ];
   const advancedLabels = {
     startDate: Object.fromEntries(startDateOptions.map(o => [o.id, `Inicio: ${o.label}`])),
@@ -1049,7 +1057,7 @@ const Header = ({ columns = [], state, dispatch, filteredCount, notifications, o
             { id: 'calendar', icon: 'calendar', label: 'Calendario' },
             { id: 'list',     icon: 'list',     label: 'Lista' },
             // Etapa «experiencia»: el calendario agrupado por lo que se vendió.
-            { id: 'ventas',   icon: 'layers',   label: 'Por venta' },
+            { id: 'ventas',   icon: 'layers',   label: 'Por pedido' },
           ].map(v => {
             const isPinned = state.pinnedView === v.id;
             return (
@@ -1066,7 +1074,7 @@ const Header = ({ columns = [], state, dispatch, filteredCount, notifications, o
                 </button>
                 {/* Fijar: un botón propio junto a la vista activa (antes era una
                     burbuja de 18 px encima del nombre, casi invisible). */}
-                {state.view === v.id && (
+                {state.view === v.id && onPinView && (
                   <button
                     onClick={(e) => { e.stopPropagation(); onPinView && onPinView(v.id); }}
                     className="estudio-fijar ml-0.5 w-[28px] h-[28px] flex items-center justify-center transition"
@@ -1142,14 +1150,16 @@ const Header = ({ columns = [], state, dispatch, filteredCount, notifications, o
           onRejectUser={onRejectUser}
         />
 
-        <button
-          onClick={() => dispatch({ type: 'show_new' })}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[13px] font-semibold transition hover:brightness-110"
-          style={{ background: 'var(--accent)', color: 'var(--accent-on)' }}
-        >
-          <Icon name="plus" size={13} strokeWidth={2.4} />
-          Nueva tarea
-        </button>
+        {puedeCrear && (
+          <button
+            onClick={() => dispatch({ type: 'show_new' })}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[13px] font-semibold transition hover:brightness-110"
+            style={{ background: 'var(--accent)', color: 'var(--accent-on)' }}
+          >
+            <Icon name="plus" size={13} strokeWidth={2.4} />
+            Nueva tarea
+          </button>
+        )}
       </div>
 
       {/* Filter chips row */}
@@ -1306,7 +1316,8 @@ const attributeFilterMatches = (project, values) => {
     (value === 'unassigned' && !(project.assignees || []).length) ||
     (value === 'assigned' && (project.assignees || []).length > 0) ||
     (value === 'has_deliverables' && (project.deliverables || []).length > 0) ||
-    (value === 'no_deliverables' && !(project.deliverables || []).length)
+    (value === 'no_deliverables' && !(project.deliverables || []).length) ||
+    (String(value).startsWith('origen_') && value === `origen_${modalidadDe(project).id}`)
   ));
 };
 
@@ -1758,8 +1769,17 @@ const SettingsSection = ({ previewFields, onToggle, carryOverProjects, onToggleC
 // ficha, para la pantalla única de Clientes.
 const App = ({ seccion = 'projects', filtro = 'all', barra = null, comercial = null } = {}) => {
   const [state, dispatch]         = useReducer(reducer, initialState);
+  // LOOPA abre la ficha de un cliente desde una venta («Ficha del cliente»).
+  useEffect(() => {
+    window.loopaAbrirFicha = (id) => dispatch({ type: 'open_client', id });
+    return () => { delete window.loopaAbrirFicha; };
+  }, []);
   const [authUser, setAuthUser]   = useState(null);
   const [authChecked, setAuthChecked] = useState(false);
+  // Rango y permisos de quien entró (datos/permisos.js), los mismos que usa
+  // el menú de LOOPA. Trabajar las tarjetas no pide permiso; crear, borrar,
+  // configurar el tablero, clientes, portal y tableros sí.
+  const perm = LoopaPermisos.usePermisos();
 
   const filtered    = useMemo(() => applyFilters(state), [state]);
   const openProject = state.openProjectId ? state.projects.find(p => p.id === state.openProjectId) : null;
@@ -1899,6 +1919,17 @@ const App = ({ seccion = 'projects', filtro = 'all', barra = null, comercial = n
 
   const iAmAdmin = !!state.team.find(m => m.id === state.currentUserId)?.platformAdmin;
 
+  // Permisos que dependen del tablero: uno personal es de quien lo tiene y lo
+  // configura sin permiso. Los handlers vuelven a preguntar al almacén (no a
+  // este render) por si el rango cambió con la pantalla abierta.
+  const puedeConfig = perm.puede('configTablero') || inbox;
+  const puede = (id, que) => {
+    if (LoopaPermisos.puede(id)) return true;
+    window.frameToast?.(`Tu rango no permite ${que}. Lo ajusta el Dueño en Usuarios.`);
+    return false;
+  };
+  const puedeConfigurar = () => (inbox || puede('configTablero', 'configurar el tablero'));
+
   // ── Mantener al día mi copia dentro del tablero ─────────────
   // El tablero guarda una copia de los datos de presentación de cada miembro
   // (ver memberCard). Toda copia se desactualiza: si alguien cambia su nombre
@@ -1951,6 +1982,7 @@ const App = ({ seccion = 'projects', filtro = 'all', barra = null, comercial = n
 
   // ── Invitar a un tablero de equipo ──────────────────────────
   const handleInvite = (email) => {
+    if (!puede('tableros', 'invitar gente a un tablero')) return;
     const clean = (email || '').trim().toLowerCase();
     if (!clean || !activeWs || activeWs.kind !== 'team') return;
     if ((activeWs.memberIds || []).length >= 6) return;
@@ -1996,6 +2028,7 @@ const App = ({ seccion = 'projects', filtro = 'all', barra = null, comercial = n
   // ── Cambiar nombre sin alterar tareas ni miembros ────────────
   const handleRenameWorkspace = async (workspaceId, proposedName) => {
     const workspace = state.workspaces.find(w => w.id === workspaceId);
+    if (workspace?.kind === 'team' && !puede('tableros', 'cambiar el nombre de un tablero')) return;
     if (!authUser || !workspace || workspace.ownerId !== authUser.uid || !(workspace.memberIds || []).includes(authUser.uid)) {
       throw new Error('Solo el propietario puede cambiar el nombre.');
     }
@@ -2014,6 +2047,7 @@ const App = ({ seccion = 'projects', filtro = 'all', barra = null, comercial = n
   // No borra las tareas ni los clientes que tuviera el tablero.
   const handleDeleteWorkspace = (ws) => {
     if (!ws || state.workspaces.length <= 1) return;
+    if (ws.kind === 'team' && !puede('tableros', 'borrar tableros')) return;
     if (state.activeWorkspaceId === ws.id) {
       const next = state.workspaces.find(w => w.id !== ws.id);
       if (next) dispatch({ type: 'set_active_workspace', id: next.id });
@@ -2269,6 +2303,7 @@ const App = ({ seccion = 'projects', filtro = 'all', barra = null, comercial = n
   }, [authUser?.uid, wsId]);
 
   const handleTogglePreviewField = (key) => {
+    if (!puedeConfigurar()) return;
     const next = { ...state.previewFields, [key]: !state.previewFields[key] };
     dispatch({ type: 'set_preview_fields', fields: next });
     window.db.collection('frame_workspaces').doc(wsId).collection('config').doc('display_settings')
@@ -2277,6 +2312,7 @@ const App = ({ seccion = 'projects', filtro = 'all', barra = null, comercial = n
   };
 
   const handlePinView = (view) => {
+    if (!puedeConfigurar()) return;
     const next = state.pinnedView === view ? null : view; // toggle: misma → quitar
     dispatch({ type: 'set_pinned_view', view: next });
     dispatch({ type: 'set_view',        view: next || view }); // ir a la vista al pinear
@@ -2288,6 +2324,7 @@ const App = ({ seccion = 'projects', filtro = 'all', barra = null, comercial = n
   };
 
   const handleToggleCarryOverProjects = () => {
+    if (!puedeConfigurar()) return;
     const next = !state.carryOverProjects;
     dispatch({ type: 'set_carryover_projects', value: next });
     window.db.collection('frame_workspaces').doc(wsId).collection('config').doc('display_settings')
@@ -2409,8 +2446,9 @@ const App = ({ seccion = 'projects', filtro = 'all', barra = null, comercial = n
         const deletedAt = d.data().deletedAt;
         return deletedAt && (now - new Date(deletedAt).getTime()) > TRASH_RETENTION_MS;
       });
-      if (expired.length > 0) {
-        await Promise.all(expired.map(d => d.ref.delete()));
+      // Sólo quien puede vaciar la papelera; si no, la purga la hace el servidor.
+      if (expired.length > 0 && LoopaPermisos.puede('borrarTareas')) {
+        await Promise.all(expired.map(d => d.ref.delete())).catch(e => console.error('Purga de papelera:', e));
       }
       const remaining = snap.docs
         .filter(d => {
@@ -2427,6 +2465,7 @@ const App = ({ seccion = 'projects', filtro = 'all', barra = null, comercial = n
   }, [authUser?.uid, wsId]);
 
   const handleCreateCustomType = (typeObj) => {
+    if (!puedeConfigurar()) return;
     // Actualizar global ANTES del dispatch para que getType() lea datos correctos en el siguiente render
     window.FRAME_CUSTOM_TYPES = [...(window.FRAME_CUSTOM_TYPES || []), typeObj];
     dispatch({ type: 'add_custom_type', typeObj });
@@ -2438,6 +2477,7 @@ const App = ({ seccion = 'projects', filtro = 'all', barra = null, comercial = n
       .catch(err => console.error('Error al crear tipo:', err));
   };
   const handleUpdateCustomType = (id, patch) => {
+    if (!puedeConfigurar()) return;
     // Sincronizar global antes del dispatch (optimistic sync)
     window.FRAME_CUSTOM_TYPES = (window.FRAME_CUSTOM_TYPES || []).map(t => t.id === id ? { ...t, ...patch } : t);
     dispatch({ type: 'update_custom_type', id, patch });
@@ -2449,6 +2489,7 @@ const App = ({ seccion = 'projects', filtro = 'all', barra = null, comercial = n
       .catch(err => console.error('Error al editar tipo:', err));
   };
   const handleDeleteCustomType = (id) => {
+    if (!puedeConfigurar()) return;
     if (state.projects.some(project => project.type === id)) {
       window.frameToast?.('Mové las tareas de este tipo antes de eliminarlo.');
       return;
@@ -2469,24 +2510,28 @@ const App = ({ seccion = 'projects', filtro = 'all', barra = null, comercial = n
   };
 
   const handleUpdateColumn = (col) => {
+    if (!puedeConfigurar()) return;
     const updated = state.kanbanColumns.map(c => c.id === col.id ? col : c);
     window.FRAME_KANBAN_COLUMNS = updated;
     dispatch({ type: 'update_column', column: col });
     saveColumns(updated);
   };
   const handleAddColumn = (col) => {
+    if (!puedeConfigurar()) return;
     const updated = [...state.kanbanColumns, col];
     window.FRAME_KANBAN_COLUMNS = updated;
     dispatch({ type: 'add_column', column: col });
     saveColumns(updated);
   };
   const handleDeleteColumn = (id) => {
+    if (!puedeConfigurar()) return;
     const updated = state.kanbanColumns.filter(c => c.id !== id);
     window.FRAME_KANBAN_COLUMNS = updated;
     dispatch({ type: 'delete_column', id });
     saveColumns(updated);
   };
   const handleReorderColumns = (newOrder) => {
+    if (!puedeConfigurar()) return;
     // Las columnas que vienen de otro tablero se ven pero no son de acá: no
     // se guardan nunca en la configuración propia.
     const propias = newOrder.filter(column => !column.fromBoard);
@@ -2551,7 +2596,23 @@ const App = ({ seccion = 'projects', filtro = 'all', barra = null, comercial = n
   };
 
   // ── Escrituras a Firestore ──────────────────────────────────
+  // ADR-0005: devolver los puntos de una tarjeta por puntos que todavía no entró
+  // a producción. Lo hace el servidor en una transacción (devuelve el saldo y
+  // archiva la tarjeta); acá sólo se pide. Repetirlo no devuelve dos veces.
+  const handleDevolverPuntos = async (project) => {
+    if (!puede('puntos', 'devolver puntos')) return;
+    if (!fusionLista() || !window.functions) return;
+    try {
+      const r = await window.functions.httpsCallable('loopaPointsRefund')({ cardId: project.id });
+      const n = (r && r.data && r.data.puntos) || LoopaModalidades.puntos(project);
+      window.frameToast?.(`Volvieron ${n.toLocaleString('es-HN')} puntos al saldo del cliente. La tarjeta quedó archivada.`);
+      dispatch({ type: 'close_project' });
+    } catch (e) {
+      window.frameToast?.((e && e.message) || 'No se pudieron devolver los puntos.');
+    }
+  };
   const handleDeleteProject = async (id) => {
+    if (!puede('borrarTareas', 'borrar tarjetas')) return;
     // 1. Grab full project data before removing from UI
     const project = state.projects.find(p => p.id === id);
     if (project && project.workspaceId !== wsId) {
@@ -2564,6 +2625,12 @@ const App = ({ seccion = 'projects', filtro = 'all', barra = null, comercial = n
     if (window.FrameLoopa.isFromSale(project)) {
       if (project.status !== 'archived') handleUpdateProject({ ...project, status: 'archived' });
       window.frameToast?.('Las tareas de una venta no se eliminan: quedó archivada.');
+      return;
+    }
+    // Una tarjeta por puntos (ADR-0005) tampoco: gastó puntos del cliente. Se
+    // devuelven («Devolver puntos», mientras siga en la primera columna) o se archiva.
+    if (modalidadDe(project).borrar !== 'papelera') {
+      window.frameToast?.('Una tarjeta por puntos no se elimina: devolvé sus puntos o archivala.');
       return;
     }
     // 2. Optimistic UI removal
@@ -2672,6 +2739,7 @@ const App = ({ seccion = 'projects', filtro = 'all', barra = null, comercial = n
   };
 
   const handleRestoreProject = async (item) => {
+    if (!puede('borrarTareas', 'usar la papelera')) return;
     try {
       const { project, sharingFailed } = await restoreTrashItem(item);
       dispatch({ type: 'restore_project', project });
@@ -2684,6 +2752,7 @@ const App = ({ seccion = 'projects', filtro = 'all', barra = null, comercial = n
   };
 
   const handlePermanentDelete = async (id) => {
+    if (!puede('borrarTareas', 'usar la papelera')) return;
     try {
       await window.db.collection('frame_trash').doc(id).delete();
       dispatch({ type: 'remove_from_trash', id });
@@ -2694,6 +2763,7 @@ const App = ({ seccion = 'projects', filtro = 'all', barra = null, comercial = n
   };
 
   const handleRestoreAllTrash = async () => {
+    if (!puede('borrarTareas', 'usar la papelera')) return;
     const restored = [];
     let failed = 0;
     let sharingFailed = 0;
@@ -2713,6 +2783,7 @@ const App = ({ seccion = 'projects', filtro = 'all', barra = null, comercial = n
   };
 
   const handlePermanentDeleteAll = async () => {
+    if (!puede('borrarTareas', 'usar la papelera')) return;
     const results = await Promise.allSettled(state.trash.map(item =>
       window.db.collection('frame_trash').doc(item.id).delete()
     ));
@@ -2729,6 +2800,7 @@ const App = ({ seccion = 'projects', filtro = 'all', barra = null, comercial = n
   };
 
   const handleDuplicateProject = (id) => {
+    if (!puede('crearTareas', 'crear tareas')) return;
     const original = state.projects.find(p => p.id === id);
     if (!original || !fusionLista()) return;
     const newId  = 'p' + Date.now() + Math.random().toString(36).slice(2, 5);
@@ -2752,6 +2824,8 @@ const App = ({ seccion = 'projects', filtro = 'all', barra = null, comercial = n
   // workspaceIds decide dónde aparece. viewerIds es la ACL materializada que
   // Firestore y Storage pueden comprobar sin consultas dinámicas inseguras.
   const handleSetProjectWorkspaces = async (project, requestedIds) => {
+    // También copia columnas y tipos al otro tablero: pide los dos permisos.
+    if (!puede('tableros', 'mostrar tareas en otros tableros') || !puede('configTablero', 'mostrar tareas en otros tableros')) return;
     try {
       const originId = project.workspaceId || wsId;
       if (originId !== wsId) throw new Error('Sólo el tablero principal puede cambiar la visibilidad.');
@@ -2863,6 +2937,7 @@ const App = ({ seccion = 'projects', filtro = 'all', barra = null, comercial = n
   // Las reglas exigen exactamente eso (memberIds == [uid] en el alta), así
   // que no se puede fabricar un tablero metiendo gente adentro de una.
   const handleCreateTeamWorkspace = (name) => {
+    if (!puede('tableros', 'crear tableros')) return;
     if (!authUser || !name?.trim()) return;
     const me = state.team.find(m => m.id === authUser.uid);
     const id = 'ws' + Date.now() + Math.random().toString(36).slice(2, 5);
@@ -2954,6 +3029,7 @@ const App = ({ seccion = 'projects', filtro = 'all', barra = null, comercial = n
   };
 
   const handleCreateProject = (project) => {
+    if (!puede('crearTareas', 'crear tareas')) return;
     // Optimistic: dispatch first → snapshot replaces array (no duplicate)
     const p = stampWs(project);
     dispatch({ type: 'create_project', project: p });
@@ -2965,6 +3041,7 @@ const App = ({ seccion = 'projects', filtro = 'all', barra = null, comercial = n
   // Crea una tarjeta "vacía" con el título tipeado, heredando el contexto
   // donde se pulsó el "+" (estado de columna, fecha del día). No abre el modal.
   const handleQuickCreate = (opts = {}) => {
+    if (!puede('crearTareas', 'crear tareas')) return;
     const { title, status, startDate, sessionDate, deadline, type } = opts;
     const id = 'p' + Date.now() + Math.random().toString(36).slice(2, 5);
 
@@ -3010,17 +3087,32 @@ const App = ({ seccion = 'projects', filtro = 'all', barra = null, comercial = n
   };
 
   const handleDeleteMember = (id) => {
+    if (!LoopaPermisos.estado().esDueno) { window.frameToast?.('Sólo el Dueño quita integrantes.'); return; }
     dispatch({ type: 'delete_member', id });
     window.db.collection('frame_users').doc(id).delete()
       .catch(err => console.error('Error al eliminar integrante:', err));
   };
 
   // ── Aprobación de nuevos usuarios ──────────────────────────────
-  const handleApproveUser = (userId, notifId) => {
+  const handleApproveUser = async (userId, notifId) => {
     const member = state.team.find(m => m.id === userId);
     if (member) dispatch({ type: 'update_member', member: { ...member, status: 'active' } });
-    window.db.collection('frame_users').doc(userId).update({ status: 'active' })
+    // Entra con su rango (Colaborador si no tenía) y la copia de sus permisos,
+    // igual que al aprobar desde Usuarios. La tabla sólo la lee el Dueño, que
+    // es quien aprueba.
+    const rango = LoopaPermisos.RANGOS_EDITABLES.includes(member?.rango) ? member.rango : LoopaPermisos.RANGO_POR_DEFECTO;
+    let tabla = LoopaPermisos.normalizarTabla(null);
+    try {
+      const snap = await window.db.collection('loopa_config').doc('rangos').get();
+      if (snap.exists) tabla = LoopaPermisos.normalizarTabla(snap.data().tabla);
+    } catch (err) { console.warn('[permisos] sin tabla de rangos, uso la inicial:', err); }
+    window.db.collection('frame_users').doc(userId).update({ status: 'active', rango, permisos: tabla[rango] })
       .catch(err => notifyWriteError(err, 'la aprobacion'));
+    if (tabla[rango].ventas) {
+      window.db.collection('loopa_config').doc('access')
+        .set({ commercialUids: firebase.firestore.FieldValue.arrayUnion(userId) }, { merge: true })
+        .catch(err => notifyWriteError(err, 'el acceso comercial'));
+    }
     if (notifId) {
       dispatch({ type: 'resolve_notif', id: notifId, action: 'approved' });
       window.db.collection('frame_notifications')
@@ -3044,13 +3136,30 @@ const App = ({ seccion = 'projects', filtro = 'all', barra = null, comercial = n
     }
   };
 
-  const handleUpdateMember = (member) => {
-    dispatch({ type: 'update_member', member });
-    window.db.collection('frame_users').doc(member.id).set(member)
-      .catch(err => console.error('Error al guardar integrante:', err));
+  // Sólo los datos de presentación, y sólo los que cambiaron. Antes se hacía
+  // set() con la copia del tablero (sin status, platformAdmin, rango ni
+  // permisos): editar el perfil de otro desde Equipo lo dejaba sin aprobación.
+  // El perfil propio lo edita cada uno; el de los demás, sólo el Dueño.
+  const PERFIL_EDITABLE = ['name', 'role', 'availability', 'email', 'phone', 'skills', 'bio', 'avatar', 'initials', 'color'];
+  const handleUpdateMember = (member, patch = null) => {
+    if (member.id !== state.currentUserId && !LoopaPermisos.estado().esDueno) {
+      window.frameToast?.('Sólo el Dueño edita el perfil de otra persona.');
+      return;
+    }
+    const cambios = Object.fromEntries(PERFIL_EDITABLE
+      .filter(k => (patch ? k in patch : member[k] !== undefined))
+      .map(k => [k, (patch || member)[k]]));
+    if (!Object.keys(cambios).length) return;
+    // En el estado queda el perfil completo con los cambios, no la copia del
+    // tablero (que no trae status: el propio pasaría por «pendiente»).
+    const actual = state.team.find(m => m.id === member.id);
+    dispatch({ type: 'update_member', member: { ...(actual || member), ...cambios } });
+    window.db.collection('frame_users').doc(member.id).update(cambios)
+      .catch(err => notifyWriteError(err, 'el perfil'));
   };
 
   const handleDeleteClient = (id) => {
+    if (!puede('clientes', 'borrar clientes')) return;
     const client = state.clients.find(item => item.id === id);
     if (!fusionLista()) return;
     if (window.FrameLoopa.clientHasSales(client)) {
@@ -3069,6 +3178,7 @@ const App = ({ seccion = 'projects', filtro = 'all', barra = null, comercial = n
   };
 
   const handleUpdateClient = (client) => {
+    if (!puede('clientes', 'editar clientes')) return;
     if (!fusionLista()) return;
     const prev = state.clients.find(item => item.id === client.id);
     dispatch({ type: 'update_client', client });
@@ -3087,12 +3197,14 @@ const App = ({ seccion = 'projects', filtro = 'all', barra = null, comercial = n
   };
 
   const handleCreateClient = (client) => {
+    if (!puede('clientes', 'crear clientes')) return;
     dispatch({ type: 'create_client', client });
     window.db.collection('frame_clients').doc(client.id).set(stampWs(client))
       .catch(err => console.error('Error al crear cliente:', err));
   };
 
   const handleSetClientPortal = async (client, published) => {
+    if (!LoopaPermisos.puede('portal')) throw new Error('Tu rango no permite publicar el portal del cliente.');
     if (!fusionLista()) throw new Error('Falta loopa-fusion.js');
     const portalToken = client.portalToken || createClientPortalToken();
     const updated = { ...client, portalToken, portalPublished: published === true };
@@ -3111,6 +3223,7 @@ const App = ({ seccion = 'projects', filtro = 'all', barra = null, comercial = n
   };
 
   const handleToggleClientPortalTask = (project, visible) => {
+    if (!puede('portal', 'cambiar lo que ve el cliente')) return;
     handleUpdateProject({ ...project, clientVisible: visible === true });
   };
 
@@ -3166,18 +3279,19 @@ const App = ({ seccion = 'projects', filtro = 'all', barra = null, comercial = n
       team={workspaceMembers(tableroDeLaTarea || state.workspaces.find(w => w.id === state.activeWorkspaceId))}
       clients={state.clients}
       paquetes={comercial?.paquetes || []}
-      onCreateClient={handleCreateClient}
+      onCreateClient={perm.puede('clientes') ? handleCreateClient : undefined}
       onClose={() => dispatch({ type: 'close_project' })}
       onUpdate={handleUpdateProject}
-      onDelete={openProject.workspaceId === wsId && !window.FrameLoopa?.isFromSale(openProject) ? handleDeleteProject : undefined}
-      onSetWorkspaceVisibility={openProject.workspaceId === wsId ? handleSetProjectWorkspaces : undefined}
+      onDelete={perm.puede('borrarTareas') && openProject.workspaceId === wsId && modalidadDe(openProject).borrar === 'papelera' ? handleDeleteProject : undefined}
+      onDevolverPuntos={perm.puede('puntos') && openProject.workspaceId === wsId && typeof LoopaModalidades !== 'undefined' && LoopaModalidades.devolvible(openProject, boardCols[0]?.id) ? handleDevolverPuntos : undefined}
+      onSetWorkspaceVisibility={perm.puede('tableros') && perm.puede('configTablero') && openProject.workspaceId === wsId ? handleSetProjectWorkspaces : undefined}
       workspaces={state.workspaces}
       activeWorkspaceId={wsId}
       customTypes={state.customTypes}
       kanbanColumns={boardCols}
-      onCreateCustomType={handleCreateCustomType}
-      onUpdateCustomType={handleUpdateCustomType}
-      onDeleteCustomType={handleDeleteCustomType}
+      onCreateCustomType={puedeConfig ? handleCreateCustomType : undefined}
+      onUpdateCustomType={puedeConfig ? handleUpdateCustomType : undefined}
+      onDeleteCustomType={puedeConfig ? handleDeleteCustomType : undefined}
       workspaceKind={tableroDeLaTarea?.kind || activeWs?.kind || 'personal'}
       clientPortalToken={state.clients.find(client => client.name.toLowerCase() === String(openProject.client || '').toLowerCase())?.portalToken || ''}
     />
@@ -3190,9 +3304,10 @@ const App = ({ seccion = 'projects', filtro = 'all', barra = null, comercial = n
   // El selector de tablero vive en la barra de LOOPA.
   const selectorTablero = barra && ReactDOM.createPortal(
     <div className="estudio estudio-barra" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-      <WorkspaceSwitcher state={state} dispatch={dispatch} onCreateTeam={handleCreateTeamWorkspace} onDeleteWorkspace={handleDeleteWorkspace} onRenameWorkspace={handleRenameWorkspace} collapsed={false} />
-      {/* La rutina vive en la barra de arriba: flotando tapaba las tarjetas. */}
-      <RoutineWidget workspaceId={activeWsReady ? wsId : null} enBarra />
+      <WorkspaceSwitcher state={state} dispatch={dispatch} onCreateTeam={perm.puede('tableros') ? handleCreateTeamWorkspace : undefined} onDeleteWorkspace={handleDeleteWorkspace} onRenameWorkspace={handleRenameWorkspace} collapsed={false} />
+      {/* La rutina vive en la barra de arriba: flotando tapaba las tarjetas.
+          Tildar es de todos; cambiar sus tareas, de quien configura. */}
+      <RoutineWidget workspaceId={activeWsReady ? wsId : null} enBarra puedeEditar={puedeConfig} />
     </div>,
     barra,
   );
@@ -3206,8 +3321,9 @@ const App = ({ seccion = 'projects', filtro = 'all', barra = null, comercial = n
         authUser={authUser}
         workspaces={state.workspaces}
         activeWorkspaceId={state.activeWorkspaceId}
-        onQuickCreate={handleQuickCreate}
+        onQuickCreate={perm.puede('crearTareas') ? handleQuickCreate : undefined}
         onRenameWorkspace={handleRenameWorkspace}
+        puedeEditarRutina={puedeConfig}
         onSignOut={() => firebase.auth().signOut()}
       >
         {modalDetalle}
@@ -3236,11 +3352,11 @@ const App = ({ seccion = 'projects', filtro = 'all', barra = null, comercial = n
             return w ? { id: w.id, nombre: w.name || 'de ventas' } : null;
           })()}
           onIrATablero={(id) => dispatch({ type: 'set_active_workspace', id })}
-          onCreateClient={handleCreateClient}
-          onUpdateClient={handleUpdateClient}
-          onDeleteClient={handleDeleteClient}
-          onSetClientPortal={handleSetClientPortal}
-          onTogglePortalTask={handleToggleClientPortalTask}
+          onCreateClient={perm.puede('clientes') ? handleCreateClient : undefined}
+          onUpdateClient={perm.puede('clientes') ? handleUpdateClient : undefined}
+          onDeleteClient={perm.puede('clientes') ? handleDeleteClient : undefined}
+          onSetClientPortal={perm.puede('portal') ? handleSetClientPortal : undefined}
+          onTogglePortalTask={perm.puede('portal') ? handleToggleClientPortalTask : undefined}
           openClientId={state.openClientId}
           onOpenClient={(id) => dispatch({ type: 'open_client', id })}
           onCloseClient={() => dispatch({ type: 'close_client' })}
@@ -3249,7 +3365,7 @@ const App = ({ seccion = 'projects', filtro = 'all', barra = null, comercial = n
         <TeamSection
           team={wsMembers}
           workspaceName={activeWs?.name}
-          canInvite={activeWs?.kind === 'team' && activeWs?.ownerId === authUser?.uid}
+          canInvite={perm.puede('tableros') && activeWs?.kind === 'team' && activeWs?.ownerId === authUser?.uid}
           onInvite={handleInvite}
           sentInvites={sentInvites}
           onCancelInvite={handleDeclineInvite}
@@ -3257,7 +3373,8 @@ const App = ({ seccion = 'projects', filtro = 'all', barra = null, comercial = n
           onApproveUser={handleApproveUser}
           onRejectUser={handleRejectUser}
           onUpdateMember={handleUpdateMember}
-          onDeleteMember={handleDeleteMember}
+          puedeEditarOtros={perm.esDueno}
+          onDeleteMember={perm.esDueno ? handleDeleteMember : undefined}
           openMemberId={state.openMemberId}
           onOpenMember={(id) => dispatch({ type: 'open_member', id })}
           onCloseMember={() => dispatch({ type: 'close_member' })}
@@ -3302,7 +3419,8 @@ const App = ({ seccion = 'projects', filtro = 'all', barra = null, comercial = n
             onOpenProject={(id) => dispatch({ type: 'open_project', id })}
             onApproveUser={handleApproveUser}
             onRejectUser={handleRejectUser}
-            onPinView={handlePinView}
+            onPinView={puedeConfig ? handlePinView : undefined}
+            puedeCrear={perm.puede('crearTareas')}
           />
           {state.view === 'kanban' && <StatusStatsBar projects={filtered} columns={boardCols} />}
 
@@ -3316,19 +3434,19 @@ const App = ({ seccion = 'projects', filtro = 'all', barra = null, comercial = n
                   allProjects={state.projects}
                   onOpenProject={(id) => dispatch({ type: 'open_project', id })}
                   onUpdateProject={handleUpdateProject}
-                  onDeleteProject={handleDeleteProject}
-                  onDuplicateProject={handleDuplicateProject}
+                  onDeleteProject={perm.puede('borrarTareas') ? handleDeleteProject : undefined}
+                  onDuplicateProject={perm.puede('crearTareas') ? handleDuplicateProject : undefined}
                   onToggleFavorite={handleToggleFavorite}
-                  onQuickCreate={handleQuickCreate}
+                  onQuickCreate={perm.puede('crearTareas') ? handleQuickCreate : undefined}
                   columns={boardCols}
-                  onUpdateColumn={handleUpdateColumn}
-                  onAddColumn={handleAddColumn}
-                  onDeleteColumn={handleDeleteColumn}
-                  onReorderColumns={handleReorderColumns}
+                  onUpdateColumn={puedeConfig ? handleUpdateColumn : undefined}
+                  onAddColumn={puedeConfig ? handleAddColumn : undefined}
+                  onDeleteColumn={puedeConfig ? handleDeleteColumn : undefined}
+                  onReorderColumns={puedeConfig ? handleReorderColumns : undefined}
                   previewFields={state.previewFields}
                 />}
-                {state.view === 'calendar' && <CalendarView projects={filtered} onOpenProject={(id) => dispatch({ type: 'open_project', id })} onDeleteProject={handleDeleteProject} onDuplicateProject={handleDuplicateProject} onToggleFavorite={handleToggleFavorite} onUpdateProject={handleUpdateProject} onQuickCreate={handleQuickCreate} previewFields={state.previewFields} />}
-                {state.view === 'list'     && <ListView     projects={filtered} onOpenProject={(id) => dispatch({ type: 'open_project', id })} onDeleteProject={handleDeleteProject} onDuplicateProject={handleDuplicateProject} onToggleFavorite={handleToggleFavorite} />}
+                {state.view === 'calendar' && <CalendarView projects={filtered} onOpenProject={(id) => dispatch({ type: 'open_project', id })} onDeleteProject={perm.puede('borrarTareas') ? handleDeleteProject : undefined} onDuplicateProject={perm.puede('crearTareas') ? handleDuplicateProject : undefined} onToggleFavorite={handleToggleFavorite} onUpdateProject={handleUpdateProject} onQuickCreate={perm.puede('crearTareas') ? handleQuickCreate : undefined} previewFields={state.previewFields} />}
+                {state.view === 'list'     && <ListView     projects={filtered} onOpenProject={(id) => dispatch({ type: 'open_project', id })} onDeleteProject={perm.puede('borrarTareas') ? handleDeleteProject : undefined} onDuplicateProject={perm.puede('crearTareas') ? handleDuplicateProject : undefined} onToggleFavorite={handleToggleFavorite} />}
                 {state.view === 'ventas'   && <VentasView   projects={filtered} columns={boardCols} onOpenProject={(id) => dispatch({ type: 'open_project', id })} />}
               </CardEditingContext.Provider>
             )}
@@ -3339,19 +3457,19 @@ const App = ({ seccion = 'projects', filtro = 'all', barra = null, comercial = n
 
       {modalDetalle}
 
-      {state.showNewProject && (
+      {state.showNewProject && perm.puede('crearTareas') && (
         <NewProjectModal
           onCreate={handleCreateProject}
           onClose={() => dispatch({ type: 'hide_new' })}
           clients={state.clients}
-          onCreateClient={handleCreateClient}
+          onCreateClient={perm.puede('clientes') ? handleCreateClient : undefined}
           customTypes={state.customTypes}
           columns={state.kanbanColumns}
         />
       )}
 
       {/* Widget flotante de rutina diaria */}
-      {!barra && <RoutineWidget workspaceId={activeWsReady ? wsId : null} />}
+      {!barra && <RoutineWidget workspaceId={activeWsReady ? wsId : null} puedeEditar={puedeConfig} />}
     </div>
   );
 };

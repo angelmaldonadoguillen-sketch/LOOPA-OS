@@ -8,7 +8,10 @@ const createClientPortalToken = () => {
   return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
 };
 
+// El enlace que se manda: el de la página publicada aunque se trabaje en la
+// versión local (portal/compartir.jsx).
 const clientPortalUrl = (token) => {
+  if (typeof LoopaPortalCliente !== 'undefined') return LoopaPortalCliente.enlace(token);
   const url = new URL(window.location.href);
   url.search = '';
   url.hash = '';
@@ -120,7 +123,8 @@ const buildClientPortalDocument = (client, projects, workspace, published = clie
     clientName: String(client.name || 'Cliente'),
     clientInitials: String(client.initials || String(client.name || 'Cliente').slice(0, 2).toUpperCase()).slice(0, 4),
     clientColor: String(client.color || 'var(--resource-blue)').slice(0, 64),
-    studioName: String(workspace?.name || 'Axioma Latam'),
+    // El cliente le compra a Axioma Latam: el nombre del tablero es interno.
+    studioName: 'Axioma Latam',
     studioAvatar: String(workspace?.members?.[workspace?.ownerId]?.avatar || ''),
     published: published === true,
     updatedAt: new Date().toISOString(),
@@ -186,6 +190,190 @@ const phaseText = (task) => {
   if (!phases.length || !Number.isFinite(i) || i < 0) return task.status;
   if (i >= phases.length) return task.status;
   return `${phases[i]} · ${i + 1} de ${phases.length}`;
+};
+
+// ── Tus puntos (ADR-0005, 2026-12-10) ────────────────────────────
+// El cliente compró puntos y acá los reparte: elige cuántas piezas quiere de
+// cada ítem y envía el pedido. Los puntos quedan apartados hasta que el
+// equipo lo agenda (las piezas aparecen en «Tus trabajos») o se lo devuelve
+// con una nota; mientras tanto lo puede cancelar. Todo pasa por funciones
+// del servidor con el token del portal: el cliente no lee ni escribe puntos
+// directo. Sin puntos (o con el servidor de antes) la sección no aparece.
+const ptsTxt = (n) => `${Number(n || 0).toLocaleString('es-HN')} ${Math.abs(Number(n || 0)) === 1 ? 'punto' : 'puntos'}`;
+const ESTADO_PEDIDO_PORTAL = {
+  enviado: { texto: 'Esperando que lo agenden', color: 'var(--warn)' },
+  agendado: { texto: 'Agendado', color: 'var(--resource-green)' },
+  devuelto: { texto: 'Te lo devolvieron', color: 'var(--text-dim)' },
+  cancelado: { texto: 'Cancelado', color: 'var(--text-muted)' },
+};
+const volvio = (n) => (Number(n) === 1 ? 'volvió' : 'volvieron');
+const queDelPedido = (p) => (p.lineas || []).map(l => (l.cantidad > 1 ? `${l.nombre} ×${l.cantidad}` : l.nombre)).join(' + ');
+
+const PortalPuntos = ({ token }) => {
+  const [info, setInfo] = React.useState(null); // null: cargando; false: sin puntos
+  const [abierto, setAbierto] = React.useState(false);
+  const [cant, setCant] = React.useState({});
+  const [nota, setNota] = React.useState('');
+  // Una operación por pedido: si la red corta y se reintenta igual, no se envía
+  // dos veces; si el cliente cambia el pedido, es otra operación.
+  const [opId, setOpId] = React.useState(nuevoOpId);
+  const [enviando, setEnviando] = React.useState(false);
+  const [error, setError] = React.useState('');
+  const [aviso, setAviso] = React.useState('');
+  const [confirmar, setConfirmar] = React.useState('');
+  const [cancelando, setCancelando] = React.useState('');
+  const [verMovs, setVerMovs] = React.useState(false);
+
+  const llamar = (fn, data) => window.functions.httpsCallable(fn)({ token, ...data }).then(r => (r && r.data) || {});
+  const cargar = React.useCallback(() => {
+    if (!window.functions) { setInfo(false); return Promise.resolve(); }
+    return llamar('loopaPortalPoints', {}).then(d => setInfo(d), () => setInfo(false));
+  }, [token]);
+  React.useEffect(() => { cargar(); }, [cargar]);
+
+  if (!info) return null;
+  const items = info.items || [];
+  const pedidos = info.pedidos || [];
+  const movs = info.movimientos || [];
+  if (!(info.disponible > 0) && !pedidos.length && !movs.length) return null;
+
+  const lineas = items.filter(it => cant[it.id] > 0).map(it => ({ it, cantidad: cant[it.id] }));
+  const total = lineas.reduce((a, l) => a + l.it.puntos * l.cantidad, 0);
+  const quedan = info.disponible - total;
+  const proximo = (info.porVencer || [])[0];
+  // En naranja sólo cuando faltan dos semanas o menos: antes es un dato, no un apuro.
+  const hoy0 = new Date(); hoy0.setHours(0, 0, 0, 0);
+  const urgeVencer = !!proximo && (new Date(`${proximo.vence}T00:00`) - hoy0) / 86400000 <= 14;
+  const cambiar = (it, d) => { setError(''); setOpId(nuevoOpId()); setCant(c => ({ ...c, [it.id]: Math.max(0, Math.min(50, (c[it.id] || 0) + d)) })); };
+
+  const enviar = async () => {
+    if (!total || quedan < 0 || enviando) return;
+    setEnviando(true); setError('');
+    try {
+      const r = await llamar('loopaPortalOrder', { opId, lineas: lineas.map(l => ({ serviceId: l.it.id, cantidad: l.cantidad })), nota: nota.trim() });
+      setAviso(`Listo: enviaste tu pedido de ${ptsTxt(r.puntos || total)}. Cuando el equipo lo agende, sus piezas aparecen en «Tus trabajos».`);
+      setCant({}); setNota(''); setOpId(nuevoOpId()); setAbierto(false);
+      await cargar();
+    } catch (e) {
+      setError((e && e.message) || 'No se pudo enviar el pedido. Probá de nuevo.');
+    } finally { setEnviando(false); }
+  };
+  const cancelar = async (p) => {
+    if (cancelando) return;
+    setCancelando(p.id); setError('');
+    try {
+      const r = await llamar('loopaPortalCancel', { pedidoId: p.id });
+      setAviso(r.puntos > 0
+        ? `Cancelaste el pedido: ${ptsTxt(r.puntos)} ${volvio(r.puntos)} a tu saldo.`
+        : 'Cancelaste el pedido. Sus puntos ya no estaban vigentes, así que no vuelven a tu saldo.');
+      setConfirmar('');
+      await cargar();
+    } catch (e) {
+      setError((e && e.message) || 'No se pudo cancelar el pedido.');
+    } finally { setCancelando(''); }
+  };
+
+  return (
+    <section className="mb-10 pp" data-test="portal-puntos">
+      <div className="flex items-baseline justify-between gap-3 mb-4">
+        <h2 className="font-display text-lg font-bold">Tus puntos</h2>
+        {proximo && <span className="text-[11px] tnum" style={{ color: urgeVencer ? 'var(--warn)' : 'var(--text-muted)' }}>{ptsTxt(proximo.puntos)} {proximo.puntos === 1 ? 'vence' : 'vencen'} el {fmtDate(proximo.vence)}</span>}
+      </div>
+      <div className="surf-panel p-5 sm:p-7">
+        <div className="pp-saldo">
+          <div>
+            <div className="font-display text-4xl sm:text-5xl font-bold tnum">{Number(info.disponible || 0).toLocaleString('es-HN')}</div>
+            <div className="text-[13px] mt-1" style={{ color: 'var(--text-muted)' }}>{info.disponible === 1 ? 'punto disponible' : 'puntos disponibles'}</div>
+          </div>
+          {!abierto && info.disponible > 0 && items.length > 0 && (
+            <button className="fc-boton primario pp-repartir" onClick={() => { setAbierto(true); setAviso(''); setError(''); }}>Repartir mis puntos</button>
+          )}
+        </div>
+        {aviso && <div className="pp-aviso" role="status">{aviso}</div>}
+        {error && !abierto && <div className="fc-ajuste-error pp-error" role="alert">{error}</div>}
+
+        {abierto && (
+          <div className="pp-repartidor">
+            <p className="text-[13px]" style={{ color: 'var(--text-muted)' }}>Elegí cuántas piezas querés de cada cosa. Los puntos quedan apartados y el equipo agenda las fechas.</p>
+            <div className="pp-items">
+              {items.map(it => (
+                <div key={it.id} className={`pp-item ${cant[it.id] ? 'on' : ''}`}>
+                  <div className="min-w-0">
+                    <div className="pp-item-nombre">{it.nombre}</div>
+                    <div className="pp-item-sub">{ptsTxt(it.puntos)}{it.detalle ? ` · ${it.detalle}` : ''}</div>
+                  </div>
+                  <span className="fc-pedido-cant">
+                    <button aria-label={`Quitar ${it.nombre}`} disabled={!cant[it.id] || enviando} onClick={() => cambiar(it, -1)}>−</button>
+                    <b className="tnum" aria-live="polite">{cant[it.id] || 0}</b>
+                    <button aria-label={`Agregar ${it.nombre}`} disabled={enviando || it.puntos > quedan || (cant[it.id] || 0) >= 50} onClick={() => cambiar(it, 1)}>+</button>
+                  </span>
+                </div>
+              ))}
+            </div>
+            <textarea className="pp-nota" rows={2} maxLength={300} placeholder="Algo que el equipo deba saber (opcional)" aria-label="Nota para el equipo"
+              value={nota} disabled={enviando} onChange={e => { setNota(e.target.value); setOpId(nuevoOpId()); }} />
+            <div className="pp-total">
+              <span>{total ? `Usás ${ptsTxt(total)}` : 'Todavía no elegiste nada'}</span>
+              <b className={`tnum ${quedan < 0 ? 'falta' : ''}`}>{quedan < 0 ? `Te faltan ${ptsTxt(-quedan)}` : `Te quedan ${ptsTxt(quedan)}`}</b>
+            </div>
+            {error && <div className="fc-ajuste-error" role="alert">{error}</div>}
+            <div className="pp-acciones">
+              <button className="fc-boton primario" disabled={!total || quedan < 0 || enviando} onClick={enviar}>{enviando ? 'Enviando…' : 'Enviar pedido'}</button>
+              <button className="fc-boton" disabled={enviando} onClick={() => { setAbierto(false); setError(''); }}>Cerrar</button>
+            </div>
+          </div>
+        )}
+
+        {pedidos.length > 0 && (
+          <div className="pp-pedidos">
+            <div className="ui-section-label mb-1">Tus pedidos</div>
+            {pedidos.map(p => {
+              const e = ESTADO_PEDIDO_PORTAL[p.estado] || ESTADO_PEDIDO_PORTAL.agendado;
+              const fechas = (p.piezas || []).map(x => x.fecha).filter(Boolean).sort();
+              return (
+                <div key={p.id} className="pp-pedido">
+                  <div className="pp-pedido-cab">
+                    <span className="pp-pedido-que">{queDelPedido(p) || 'Pedido'}</span>
+                    <span className="tnum pp-pedido-pts">{ptsTxt(p.puntos)}</span>
+                  </div>
+                  <div className="pp-pedido-estado">
+                    <span style={{ color: e.color }}>{e.texto}</span>
+                    {p.estado === 'agendado' && fechas.length > 0 && <span>{fechas.length === 1 ? ` · ${fmtDate(fechas[0])}` : ` · del ${fmtDate(fechas[0])} al ${fmtDate(fechas[fechas.length - 1])}`}</span>}
+                    {p.estado !== 'agendado' && p.fecha && <span> · {fmtDate(p.fecha)}</span>}
+                    {(p.estado === 'devuelto' || p.estado === 'cancelado') && p.devueltos > 0 && <span> · {volvio(p.devueltos)} {ptsTxt(p.devueltos)}</span>}
+                  </div>
+                  {p.nota && <div className="pp-pedido-nota">Tu nota: {p.nota}</div>}
+                  {p.notaEquipo && <div className="pp-pedido-nota">El equipo: {p.notaEquipo}</div>}
+                  {p.estado === 'enviado' && (confirmar === p.id ? (
+                    <div className="pp-pedido-acciones">
+                      <span>¿Cancelar este pedido? Los puntos vuelven a tu saldo.</span>
+                      <button className="fc-boton" disabled={!!cancelando} onClick={() => cancelar(p)}>{cancelando === p.id ? 'Cancelando…' : 'Sí, cancelar'}</button>
+                      <button className="fc-boton" disabled={!!cancelando} onClick={() => setConfirmar('')}>No</button>
+                    </div>
+                  ) : (
+                    <div className="pp-pedido-acciones"><button className="pp-link" onClick={() => setConfirmar(p.id)}>Cancelar pedido</button></div>
+                  ))}
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {movs.length > 0 && (
+          <div className="pp-movs">
+            <button className="pp-link" aria-expanded={verMovs} onClick={() => setVerMovs(v => !v)}>{verMovs ? 'Ocultar movimientos' : 'Ver movimientos de tus puntos'}</button>
+            {verMovs && movs.map(m => (
+              <div key={m.id} className="fc-mov">
+                <span className="fc-mov-que">{TIPO_MOV[m.tipo] || m.tipo}{m.detalle && <small>{m.detalle}</small>}</span>
+                <span className={`fc-mov-pts tnum ${m.puntos > 0 ? 'mas' : 'menos'}`}>{m.puntos > 0 ? '+' : '−'}{Math.abs(m.puntos).toLocaleString('es-HN')}</span>
+                <span className="fc-mov-fecha tnum">{fmtDate(m.fecha)} · saldo {Number(m.saldo || 0).toLocaleString('es-HN')}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </section>
+  );
 };
 
 const ClientPortal = ({ token }) => {
@@ -358,6 +546,10 @@ const ClientPortal = ({ token }) => {
             </div>
           )}
         </div>
+
+        {/* Sus puntos: cuánto le queda y en qué los usa. Después de la próxima
+            entrega (la pregunta de siempre) y antes de la lista de trabajos. */}
+        <div className="max-w-5xl"><PortalPuntos token={token} /></div>
 
         {/* Los trabajos, en el orden en que llegan. Una lista se lee de un
             vistazo en el teléfono; una grilla de un mes no. */}

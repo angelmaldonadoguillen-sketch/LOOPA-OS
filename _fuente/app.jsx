@@ -62,6 +62,8 @@ const snapshotServicio = (s) => ({
   clienteIdEspecial: s.clienteIdEspecial || '', precio: String(num(s.precio)), costo: String(num(s.costo)), q: 1,
   // Producto con ficha: se vende cerrado y con fecha de inicio (la elige la venta).
   ...(s.ficha ? { ficha: s.ficha, inicio: '' } : {}),
+  // Paquete de puntos (ADR-0005): cuántos da y cuánto duran (el servidor los congela).
+  ...(s.clase === 'puntos' ? { puntos: LoopaPuntos.normalizarPaquete(s.puntos) } : {}),
 });
 // Costo real de una línea con ficha: cuenta las entregas de SU rango.
 const costoLinea = (i) => (i.ficha && i.inicio ? LoopaFicha.costos(LoopaFicha.normalizarFicha(i.ficha), i.inicio).total : num(i.costo));
@@ -122,7 +124,6 @@ const ventasConCostosNuevos = (ventas, s, hoy) => {
 // fusión, donde dos ventas migradas pueden compartir el número visible) o,
 // sin id, por su número (LOOPA de siempre).
 const claveVenta = (v) => (v && v.id) || (v && v.n);
-const entregaVencida = (v) => v.entrega && v.entrega < today() && !['entregado', 'cancelado'].includes(v.estado);
 
 // ─── Períodos (Ventas + Métricas) ──────────────────────────────
 function periodRange(period, now = new Date()) {
@@ -225,6 +226,36 @@ if (FUSION_FB) {
   window.functions = FUSION_FB.functions;
   try { window.storage = FUSION_FB.app.storage(); } catch (e) { window.storage = null; }
 }
+
+// ADR-0005: ¿el servidor publicado ya maneja puntos? El de antes no los
+// conoce (guardaría un ítem sin sus puntos), así que hasta publicar las
+// funciones nuevas la app no guarda, pide ni ajusta puntos. Se pregunta una
+// vez, con la sesión iniciada; sin Firebase (demo) los puntos son locales.
+window.LoopaPuntosServidor = (() => {
+  // pedidos: ¿ya recibe pedidos del portal y los agenda? (funciones del 2026-12-10)
+  let estado = FUSION_FB ? 'pendiente' : 'listo', pedidos = !FUSION_FB, preguntando = false;
+  const subs = new Set();
+  const avisar = (e) => { estado = e; subs.forEach(f => f(e)); };
+  const revisar = () => {
+    if (estado !== 'pendiente' || preguntando || !window.functions) return;
+    preguntando = true;
+    window.functions.httpsCallable('loopaPointsInfo')().then((r) => { pedidos = !!(r && r.data && r.data.pedidos); avisar('listo'); }, (e) => {
+      preguntando = false;
+      // Sin sesión todavía: se vuelve a preguntar en el próximo uso.
+      if (!String((e && e.code) || '').includes('unauthenticated')) avisar('falta');
+    });
+  };
+  const api = {
+    estado: () => estado,
+    pedidos: () => pedidos,
+    use() {
+      const [e, set] = React.useState(estado);
+      React.useEffect(() => { subs.add(set); set(estado); revisar(); return () => { subs.delete(set); }; }, []);
+      return e;
+    },
+  };
+  return api;
+})();
 const planoFb = (d) => ({ id: d.id, ...d.data() });
 const FUSION_API = FUSION_FB
   ? LoopaFuente.adaptadorFirebase({
@@ -239,24 +270,28 @@ const FUSION_API = FUSION_FB
 const claveCola = (uid) => `${LoopaFuente.CLAVE}-${DATOS_FUSION}${uid ? `-${uid}` : ''}`;
 const nuevoIdFusion = () => (window.crypto && window.crypto.randomUUID ? window.crypto.randomUUID()
   : 'xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx'.replace(/x/g, () => Math.floor(Math.random() * 16).toString(16)));
-const confirmarCancelar = (v) => ({
-  title: `Cancelar venta #${v.n}`,
-  message: `Cliente: ${v.cliente}\nTotal: ${L(v.total)}\n\nCon la ficha única las ventas no se borran: queda cancelada (se puede reactivar cambiando el estado) y su trabajo de producción se archiva.`,
-  confirmLabel: 'Cancelar venta',
-});
+// Cuántos puntos da una venta (sus planes de puntos × cantidad).
+const puntosDeVenta = (v) => (v.items || []).reduce((a, i) => a + (i.puntos ? LoopaPuntos.normalizarPaquete(i.puntos).cantidad * (num(i.q) || 1) : 0), 0);
+// Cuándo vencen: cuenta desde la fecha de la venta (como el servidor). Si
+// tiene planes con vigencias distintas, la primera que vence.
+const venceDeVenta = (v) => (v.items || []).filter(i => i.puntos).map(i => LoopaPuntos.vence(v.fecha, LoopaPuntos.normalizarPaquete(i.puntos).vigenciaDias)).filter(Boolean).sort()[0] || '';
+// Una venta del sistema anterior (proyectos y planes en lempiras, sin puntos).
+const esVentaVieja = (v) => !(v.items || []).some(i => i.puntos);
+const confirmarCancelar = (v) => {
+  const pts = puntosDeVenta(v);
+  return {
+    title: `Anular la venta #${v.n}`,
+    message: `Cliente: ${v.cliente}\nTotal: ${L(v.total)}\n\n`
+      + (pts ? `Los ${fmtPts(pts)} de esta venta que el cliente todavía no usó dejan de estar disponibles. Lo que ya pidió sigue en el tablero.\n\n` : '')
+      + 'Las ventas no se borran: queda anulada y se puede reactivar desde la venta.',
+    confirmLabel: 'Anular venta',
+    danger: true,
+  };
+};
 const numProx = (n) => (n ? `#${n}` : 'al guardar');
 // Con la fusión cada cambio es una escritura: una fecha a medio escribir
 // (año 0002) no se manda.
 const fechaValida = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s) && s >= '2000-01-01' && s <= '2100-12-31';
-// El avance REAL de producción lo lleva el tablero; acá sólo se resume.
-const produccionTexto = (p) => {
-  const t = p.tareas === 1 ? '1 tarea' : `${p.tareas} tareas`;
-  if (p.status === 'attention') return `Producción: necesita atención (p. ej. falta la fecha de entrega) · ${t}`;
-  if (p.status === 'cancelled_review') return `Producción: venta cancelada · ${t} para revisar`;
-  if (p.status === 'ready') return p.tareas ? `Producción: ${t} en el tablero` : 'Producción: sin tareas (sus servicios no tienen plantilla de producción)';
-  if (p.status === 'resync_required') return `Producción: cambios de la venta por revisar en el tablero · ${t}`;
-  return `Producción: en preparación · ${t}`;
-};
 
 // ─── Gastos y configuración comercial en FRAME (tanda 3.8) ───
 // Lo último que se leyó de FRAME: contra eso se calcula qué escribir (sólo lo
@@ -437,6 +472,13 @@ function Icon({ name, size = 16 }) {
     case 'board':    return <svg {...c}><rect x="3" y="4" width="5" height="16"/><rect x="10" y="4" width="5" height="10"/><rect x="17" y="4" width="4" height="13"/></svg>;
     case 'users':    return <svg {...c}><circle cx="9" cy="8" r="3.5"/><path d="M2 20c0-3.9 3.1-7 7-7s7 3.1 7 7M16 4.5a3.5 3.5 0 0 1 0 7M18 13.5c2.4.9 4 3.2 4 6.5"/></svg>;
     case 'panel':    return <svg {...c}><rect x="3" y="4" width="18" height="16"/><path d="M9 4v16"/></svg>;
+    case 'inbox':    return <svg {...c}><path d="M4 13l2.5-8h11L20 13v6H4z"/><path d="M4 13h5l1 2h4l1-2h5"/></svg>;
+    case 'shield':   return <svg {...c}><path d="M12 3l8 3v6c0 4.6-3.4 8.3-8 9-4.6-.7-8-4.4-8-9V6l8-3z"/><path d="M9 12l2 2 4-4"/></svg>;
+    case 'link':     return <svg {...c}><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>;
+    case 'chat':     return <svg {...c}><path d="M4 5h16v11H9l-5 4V5z"/></svg>;
+    case 'send':     return <svg {...c}><path d="M3 11l18-8-8 18-2-8-8-2z"/></svg>;
+    case 'open':     return <svg {...c}><path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6"/></svg>;
+    case 'coin':     return <svg {...c}><circle cx="12" cy="12" r="8"/><path d="M12 8v8M9.5 10.5h4a1.5 1.5 0 0 1 0 3h-3"/></svg>;
     default: return null;
   }
 }
@@ -532,9 +574,11 @@ function Empty({ icon, title, children }) {
 }
 
 // ═══════════════════════ NUEVA VENTA ═══════════════════════
-function NuevaVenta({ nextN, clientes, servicios, ventas, stats, config, onCreate, onCreateServicio, onUpdateServicio, prefill, onPrefillConsumed, onReset, onOpenVenta, onIrProductos }) {
+function NuevaVenta({ nextN, clientes, servicios, ventas, stats, config, onCreate, onCreateServicio, onUpdateServicio, prefill, onPrefillConsumed, onReset, onOpenVenta, onIrProductos, onAbrirCliente }) {
   const { payConfig, canales, categorias } = config;
-  const [step, setStep] = useState(prefill?.items?.length ? 2 : 1);
+  // Con el cliente ya elegido (desde su ficha o «Vender otro plan») se
+  // arranca en el plan.
+  const [step, setStep] = useState(prefill?.items?.length || prefill?.cliente?.id ? 2 : 1);
   const [cliente, setCliente] = useState(() => prefill?.cliente || { id: null, nombre: '', empresa: '', telefono: '', email: '', canal: canales[0] || '' });
   const [items, setItems] = useState(() => (prefill?.items || []).map(i => {
     const it = { ...i, key: uid('LN'), ...(i.ficha && !i.inicio ? { inicio: today() } : {}) };
@@ -544,9 +588,7 @@ function NuevaVenta({ nextN, clientes, servicios, ventas, stats, config, onCreat
   const [cobro, setCobro] = useState('pagado');
   const [anticipo, setAnticipo] = useState('');
   const [descuento, setDescuento] = useState('');
-  const [estado, setEstado] = useState('pendiente');
   const [fecha, setFecha] = useState(today());
-  const [entrega, setEntrega] = useState('');
   const [nota, setNota] = useState(prefill?.nota || '');
   const [created, setCreated] = useState(null);
 
@@ -572,9 +614,6 @@ function NuevaVenta({ nextN, clientes, servicios, ventas, stats, config, onCreat
     const it = { ...i, ...patch };
     return it.ficha ? { ...it, costo: String(costoLinea(it)) } : it;
   }));
-  // La entrega de la venta es el fin del último producto (sale de las fichas).
-  const finFichas = items.filter(i => i.ficha && i.inicio).map(i => LoopaFicha.rango(i.inicio, LoopaFicha.normalizarFicha(i.ficha).duracion).fin).sort().pop() || '';
-  useEffect(() => { if (finFichas) setEntrega(finFichas); }, [finFichas]);
   const delItem = (key) => setItems(prev => prev.filter(i => i.key !== key));
 
   const totals = useMemo(() => {
@@ -587,8 +626,10 @@ function NuevaVenta({ nextN, clientes, servicios, ventas, stats, config, onCreat
     const ganancia = total - costo - comision;
     const margen = total > 0 ? (ganancia / total) * 100 : 0;
     const cobrado = cobro === 'pagado' ? total : cobro === 'anticipo' ? Math.min(total, Math.max(0, num(anticipo))) : 0;
-    return { subtotal, desc, total, costo, comision, ganancia, margen, cobrado, saldo: total - cobrado };
-  }, [items, descuento, pay, payConfig, cobro, anticipo]);
+    const puntos = puntosDeVenta({ items });
+    const vence = venceDeVenta({ items, fecha });
+    return { subtotal, desc, total, costo, comision, ganancia, margen, cobrado, saldo: total - cobrado, puntos, vence };
+  }, [items, descuento, pay, payConfig, cobro, anticipo, fecha]);
 
   const canProceed = {
     1: cliente.nombre.trim().length > 0,
@@ -607,7 +648,10 @@ function NuevaVenta({ nextN, clientes, servicios, ventas, stats, config, onCreat
       items: items.map(({ key, ...r }) => ({ ...r, precio: num(r.precio), costo: num(r.costo), q: num(r.q) || 1, descripcion: (r.descripcion || '').trim() })),
       subtotal: totals.subtotal, descuento: totals.desc, total: totals.total,
       pay, abonos: totals.cobrado > 0 ? [{ id: uid('AB'), fecha, monto: totals.cobrado, metodo: pay }] : [],
-      estado, entrega, nota: nota.trim(), creado: new Date().toISOString(),
+      // Una venta es una compra de puntos: no tiene estado de trabajo ni
+      // entrega (el trabajo vive en Pedidos y en el tablero). «pendiente» es
+      // sólo «activa» para el resto de la app.
+      estado: 'pendiente', entrega: '', nota: nota.trim(), creado: new Date().toISOString(),
     };
     const saved = onCreate(venta, cliente);
     if (saved === false) { enviando.current = false; return; } // no se pudo encolar: el aviso ya salió
@@ -617,9 +661,9 @@ function NuevaVenta({ nextN, clientes, servicios, ventas, stats, config, onCreat
   // Con la fusión el número lo da el servidor: se muestra la venta guardada
   // (por id) en cuanto llega; mientras tanto, «guardando».
   const creadaVista = created && created.id ? (ventas.find(v => v.id === created.id) || created) : created;
-  if (created) return <VentaCreada venta={creadaVista} payConfig={payConfig} onReset={onReset} onOpen={() => onOpenVenta(claveVenta(created))} />;
+  if (created) return <VentaCreada venta={creadaVista} onReset={onReset} onOpen={() => onOpenVenta(claveVenta(created))} onAbrirCliente={onAbrirCliente} />;
 
-  const steps = [{ n: '01', t: 'Cliente' }, { n: '02', t: 'Servicios' }, { n: '03', t: 'Cobro' }];
+  const steps = [{ n: '01', t: 'Cliente' }, { n: '02', t: 'Plan' }, { n: '03', t: 'Cobro' }];
 
   return (
     <div>
@@ -627,11 +671,11 @@ function NuevaVenta({ nextN, clientes, servicios, ventas, stats, config, onCreat
         <div>
           <div className="page-kicker">Registro</div>
           <div className="page-title">Nueva venta</div>
-          <div className="page-desc">Elegí el cliente, sumá productos listos y cuándo empieza cada uno, y registrá el cobro. Cada entrega pasa sola a Producción y al calendario.</div>
+          <div className="page-desc">Una venta es una compra de puntos: elegí el cliente, el plan y registrá el cobro. Al terminar te queda el enlace de su portal para mandárselo; ahí reparte sus puntos.</div>
         </div>
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
           <span className="chip">Correlativo <span className="v mono">{numProx(nextN)}</span></span>
-          <span className="chip">Servicios <span className="v mono">{pad2(items.length)}</span></span>
+          <span className="chip">Planes <span className="v mono">{pad2(items.length)}</span></span>
           <span className="chip">Total <span className="v mono">{L(totals.total)}</span></span>
         </div>
       </div>
@@ -654,7 +698,7 @@ function NuevaVenta({ nextN, clientes, servicios, ventas, stats, config, onCreat
       {step === 3 && (
         <PasoCobro payConfig={payConfig} pay={pay} setPay={setPay} cobro={cobro} setCobro={setCobro}
           anticipo={anticipo} setAnticipo={setAnticipo} descuento={descuento} setDescuento={setDescuento}
-          estado={estado} setEstado={setEstado} fecha={fecha} setFecha={setFecha} entrega={entrega} setEntrega={setEntrega}
+          fecha={fecha} setFecha={setFecha}
           totals={totals} items={items} cliente={cliente} nextN={nextN} canConfirm={canProceed[3]} onConfirm={confirm} />
       )}
 
@@ -697,8 +741,8 @@ function PasoCliente({ cliente, setCliente, clientes, ventas, canales, nota, set
       <div className="panel-head">
         <div className="panel-title">Paso 01 · <span className="dim">Cliente</span></div>
         {cliente.id && (
-          <span className="mono" style={{ marginLeft: 'auto', fontSize: 'var(--fs-s)', letterSpacing: '0.1em', color: 'var(--accent)' }}>
-            ● CLIENTE EXISTENTE · {compras(cliente.id)} COMPRA{compras(cliente.id) === 1 ? '' : 'S'}
+          <span style={{ marginLeft: 'auto', fontSize: 'var(--fs-s)', color: 'var(--accent)' }}>
+            Ya es cliente · {compras(cliente.id)} {compras(cliente.id) === 1 ? 'compra' : 'compras'}
           </span>
         )}
       </div>
@@ -781,22 +825,23 @@ function PasoCliente({ cliente, setCliente, clientes, ventas, canales, nota, set
   );
 }
 
-function PasoServicios({ cliente, servicios, stats, categorias, items, addItem, updItem, delItem, totals, onIrProductos }) {
+function PasoServicios({ cliente, servicios, categorias, items, addItem, updItem, delItem, totals, onIrProductos }) {
   const [q, setQ] = useState('');
   const [cat, setCat] = useState('all');
   const searchRef = useRef(null);
 
-  // Venta cerrada: sólo productos con la ficha completa (qué incluye,
-  // proceso, precio). Lo demás se completa en Productos, no acá.
-  const disponibles = servicios.filter(s => s.activo !== false && servicioDisponiblePara(s, cliente) && !(s.item && s.item.soloPaquete === true));
+  // Sistema de puntos (ADR-0005): con dinero solo se venden los paquetes de
+  // puntos. Los ítems y los combos se piden con puntos desde la ficha del cliente.
+  const disponibles = servicios.filter(s => s.activo !== false && s.clase === 'puntos');
   const activos = disponibles.filter(s => LoopaFicha.lista(s));
   const incompletos = disponibles.length - activos.length;
   const nq = norm(q);
   const list = activos
     .filter(s => (cat === 'all' || s.categoria === cat) && (!nq || norm(`${s.nombre} ${s.categoria} ${s.descripcion}`).includes(nq)))
-    .sort((a, b) => (stats[b.id]?.q || 0) - (stats[a.id]?.q || 0) || a.nombre.localeCompare(b.nombre));
+    .sort((a, b) => num(a.precio) - num(b.precio) || a.nombre.localeCompare(b.nombre));
   const catsConServicios = categorias.filter(c => activos.some(s => s.categoria === c));
   const enCarrito = (id) => items.filter(i => i.tipoId === id).length;
+  const enCarritoQ = (id) => items.filter(i => i.tipoId === id).reduce((a, i) => a + (num(i.q) || 1), 0);
   const onKey = (e) => { if (e.key === 'Enter' && list.length === 1) { addItem(list[0]); setQ(''); } };
 
   return (
@@ -804,13 +849,13 @@ function PasoServicios({ cliente, servicios, stats, categorias, items, addItem, 
       {/* Catálogo: sólo lo que está listo para vender */}
       <div className="panel crop">
         <div className="panel-head">
-          <div className="panel-title">Paso 02 · <span className="dim">Servicios</span></div>
-          <span className="mono dim" style={{ marginLeft: 'auto', fontSize: 'var(--fs-s)', letterSpacing: '0.1em' }}>{activos.length} LISTOS</span>
+          <div className="panel-title">Paso 02 · <span className="dim">Plan de puntos</span></div>
+          <span className="dim" style={{ marginLeft: 'auto', fontSize: 'var(--fs-s)' }}>{activos.length} {activos.length === 1 ? 'plan' : 'planes'}</span>
         </div>
         <div className="panel-body">
           <div className="search-big" style={{ marginBottom: 12 }}>
             <Icon name="search" size={15} />
-            <input ref={searchRef} autoFocus placeholder="Buscar un producto…" value={q} onChange={e => setQ(e.target.value)} onKeyDown={onKey} />
+            <input ref={searchRef} autoFocus placeholder="Buscar un plan…" value={q} onChange={e => setQ(e.target.value)} onKeyDown={onKey} />
             {q && <button className="btn sm ghost" onClick={() => setQ('')}><Icon name="x" size={11} /></button>}
           </div>
           {catsConServicios.length > 1 && (
@@ -822,32 +867,34 @@ function PasoServicios({ cliente, servicios, stats, categorias, items, addItem, 
           <div className="srv-grid">
             {list.map(s => {
               const n = enCarrito(s.id);
+              const pq = s.clase === 'puntos' ? LoopaPuntos.normalizarPaquete(s.puntos) : null;
+              const rel = pq ? LoopaPuntos.relacion(pq, s.precio) : null;
               const f = LoopaFicha.normalizarFicha(s.ficha);
               return (
                 <button key={s.id} className={`srv-card ${n ? 'on' : ''}`} onClick={() => addItem(s)} title={s.descripcion || s.nombre}>
-                  {n > 0 && <span className="srv-in">{n}</span>}
+                  {n > 0 && <span className="srv-in">{pq ? enCarritoQ(s.id) : n}</span>}
                   <div className="service-badges">
-                    <span className={`service-model ${modeloServicio(s)}`}>{modeloLabel(s)}</span>
+                    {pq ? <span className="service-model puntos">Plan de puntos</span> : <span className={`service-model ${modeloServicio(s)}`}>{modeloLabel(s)}</span>}
                     {s.recomendado === true && <span className="service-recommended">Recomendado</span>}
                   </div>
-                  <div className="srv-cat">{s.categoria} · {LoopaFicha.describirDuracion(f.duracion)}</div>
+                  <div className="srv-cat">{pq ? describirVigencia(pq) : `${s.categoria} · ${LoopaFicha.describirDuracion(f.duracion)}`}</div>
                   <div className="srv-name">{s.nombre}</div>
-                  <div className="srv-incluye">{f.entregables.map(e => `${e.nombre} · ${LoopaFicha.describirPatron(e)}`).join('  ·  ')}</div>
+                  <div className="srv-incluye">{pq ? `${fmtPts(pq.cantidad)} para repartir entre los ítems${rel && rel.regalo > 0 ? ` · ${fmtPts(rel.regalo)} de regalo` : ''}` : f.entregables.map(e => `${e.nombre} · ${LoopaFicha.describirPatron(e)}`).join('  ·  ')}</div>
                   <div className="srv-meta"><span>{L(s.precio)}</span></div>
                 </button>
               );
             })}
             {list.length === 0 && (
               <div style={{ gridColumn: '1 / -1' }}>
-                <Empty icon="tag" title={activos.length ? 'Ningún producto coincide' : 'Todavía no hay productos listos para vender'}>
-                  {activos.length ? 'Probá con otro nombre o categoría.' : <>Un producto se vende cuando su ficha está completa: qué incluye, cuándo cae cada entrega y su proceso.</>}
-                  {!activos.length && onIrProductos && <div style={{ marginTop: 14 }}><button className="btn primary" onClick={onIrProductos}><Icon name="tag" size={12} /> Ir a Productos</button></div>}
+                <Empty icon="tag" title={activos.length ? 'Ningún plan coincide' : 'Todavía no hay planes para vender'}>
+                  {activos.length ? 'Probá con otro nombre.' : <>Con dinero solo se venden planes de puntos. Crealos en Servicios › Planes: nombre, precio y cuántos puntos da.</>}
+                  {!activos.length && onIrProductos && <div style={{ marginTop: 14 }}><button className="btn primary" onClick={onIrProductos}><Icon name="tag" size={12} /> Ir a Servicios</button></div>}
                 </Empty>
               </div>
             )}
           </div>
           {incompletos > 0 && activos.length > 0 && (
-            <div className="nv-incompletos">{incompletos} {incompletos === 1 ? 'producto incompleto no aparece' : 'productos incompletos no aparecen'} acá. {onIrProductos && <button className="linkbtn" onClick={onIrProductos}>Completalos en Productos</button>}</div>
+            <div className="nv-incompletos">{incompletos} {incompletos === 1 ? 'plan incompleto no aparece' : 'planes incompletos no aparecen'} acá. {onIrProductos && <button className="linkbtn" onClick={onIrProductos}>Completalos en Servicios</button>}</div>
           )}
         </div>
       </div>
@@ -855,12 +902,12 @@ function PasoServicios({ cliente, servicios, stats, categorias, items, addItem, 
       {/* Líneas de la venta: producto cerrado + fecha de inicio */}
       <div className="panel crop sticky-panel">
         <div className="panel-head">
-          <div className="panel-title">En esta venta · <span className="dim">{items.length} {items.length === 1 ? 'servicio' : 'servicios'}</span></div>
+          <div className="panel-title">En esta venta · <span className="dim">{items.length} {items.length === 1 ? 'plan' : 'planes'}</span></div>
         </div>
         <div className="panel-body">
           {items.length === 0 ? (
             <div className="mono dim" style={{ fontSize: 'var(--fs-s)', textAlign: 'center', padding: '28px 8px', lineHeight: 1.8 }}>
-              Tocá un producto para agregarlo.<br />Elegí cuándo empieza y Axioma arma el calendario.
+              Tocá un plan para agregarlo.<br />Al confirmar la venta, sus puntos pasan al saldo del cliente.
             </div>
           ) : items.map((i, idx) => {
             const f = i.ficha ? LoopaFicha.normalizarFicha(i.ficha) : null;
@@ -872,7 +919,7 @@ function PasoServicios({ cliente, servicios, stats, categorias, items, addItem, 
                   <span className="mono dim" style={{ fontSize: 'var(--fs-s)', paddingTop: 2 }}>{pad2(idx + 1)}</span>
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div className="srv-name">{i.nombre}</div>
-                    <div className="mono dim" style={{ fontSize: 'var(--fs-s)', marginTop: 2 }}>{i.categoria} · {f ? LoopaFicha.describirDuracion(f.duracion) : modeloLabel(i)}</div>
+                    <div className="mono dim" style={{ fontSize: 'var(--fs-s)', marginTop: 2 }}>{i.puntos ? `${fmtPts(i.puntos.cantidad * (num(i.q) || 1))} al saldo del cliente · ${describirVigencia(i.puntos).toLowerCase()}` : `${i.categoria} · ${f ? LoopaFicha.describirDuracion(f.duracion) : modeloLabel(i)}`}</div>
                   </div>
                   <button className="icon-btn danger" onClick={() => delItem(i.key)} title="Quitar"><Icon name="x" size={12} /></button>
                 </div>
@@ -886,8 +933,14 @@ function PasoServicios({ cliente, servicios, stats, categorias, items, addItem, 
                   </div>
                 )}
                 {f && i.inicio && <FichaLinea ficha={f} inicio={i.inicio} />}
+                {i.puntos && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 8 }}>
+                    <span className="mini-lbl">Cantidad</span>
+                    <Qty value={i.q} onChange={q => updItem(i.key, { q: String(q).replace(/\D/g, '') })} />
+                  </div>
+                )}
                 <div className="ln-foot">
-                  <span className="dim" style={{ fontSize: 'var(--fs-s)' }}>Costo {L(i.costo)}</span>
+                  <span className="dim" style={{ fontSize: 'var(--fs-s)' }}>{i.puntos ? `+${fmtPts(i.puntos.cantidad * (num(i.q) || 1))}` : `Costo ${L(i.costo)}`}</span>
                   <span className="mono" style={{ marginLeft: 'auto', fontWeight: 500 }}>{L(num(i.precio) * num(i.q))}</span>
                 </div>
               </div>
@@ -904,7 +957,7 @@ function PasoServicios({ cliente, servicios, stats, categorias, items, addItem, 
   );
 }
 
-function PasoCobro({ payConfig, pay, setPay, cobro, setCobro, anticipo, setAnticipo, descuento, setDescuento, estado, setEstado, fecha, setFecha, entrega, setEntrega, totals, items, cliente, nextN, canConfirm, onConfirm }) {
+function PasoCobro({ payConfig, pay, setPay, cobro, setCobro, anticipo, setAnticipo, descuento, setDescuento, fecha, setFecha, totals, items, cliente, nextN, canConfirm, onConfirm }) {
   return (
     <div className="nv-grid">
       <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
@@ -947,32 +1000,10 @@ function PasoCobro({ payConfig, pay, setPay, cobro, setCobro, anticipo, setAntic
                 <label>Descuento</label>
                 <input className="input mono" inputMode="decimal" value={descuento} onChange={e => setDescuento(e.target.value)} placeholder="0" />
               </div>
-            </div>
-          </div>
-        </div>
-
-        <div className="panel crop">
-          <div className="panel-head"><div className="panel-title">Fechas y estado</div></div>
-          <div className="panel-body">
-            <div className="grid-2">
               <div className="field">
-                <label>Fecha de venta</label>
+                <label>Fecha de la venta</label>
                 <input className="input mono" type="date" value={fecha} onChange={e => setFecha(e.target.value || today())} style={{ colorScheme: 'dark' }} />
-              </div>
-              <div className="field">
-                <label>Fecha de entrega</label>
-                {items.some(i => i.ficha)
-                  ? <><div className="input mono" style={{ opacity: 0.8 }}>{fmtFechaLarga(entrega)}</div>
-                      <div className="dim" style={{ fontSize: 'var(--fs-s)', marginTop: 6 }}>Se calcula con la duración de cada producto: es cuando termina el último.</div></>
-                  : <input className="input mono" type="date" value={entrega} min={fecha} onChange={e => setEntrega(e.target.value)} style={{ colorScheme: 'dark' }} />}
-              </div>
-              <div className="field" style={{ gridColumn: '1 / -1' }}>
-                <label>Estado del trabajo</label>
-                <div className="chips">
-                  {ESTADOS.filter(s => s !== 'cancelado').map(s => (
-                    <button key={s} className={`chipbtn ${estado === s ? 'on' : ''}`} onClick={() => setEstado(s)}>{ESTADO_LABELS[s]}</button>
-                  ))}
-                </div>
+                {totals.vence && <div className="dim" style={{ fontSize: 'var(--fs-s)', marginTop: 6 }}>Los puntos vencen contando desde esta fecha.</div>}
               </div>
             </div>
           </div>
@@ -997,12 +1028,14 @@ function PasoCobro({ payConfig, pay, setPay, cobro, setCobro, anticipo, setAntic
           <hr className="divider" />
           {totals.desc > 0 && <div className="summary-row"><span className="l">Descuento</span><span className="r">−{L(totals.desc)}</span></div>}
           <div className="summary-row big"><span className="l">Total</span><span className="r">{L(totals.total)}</span></div>
-          <div className="summary-row"><span className="l">Costos</span><span className="r">−{L(totals.costo)}</span></div>
-          {totals.comision > 0 && <div className="summary-row"><span className="l">Comisión</span><span className="r">−{L(totals.comision)}</span></div>}
-          <div className="summary-row positive"><span className="l">Ganancia</span><span className="r">{L(totals.ganancia)} · {totals.margen.toFixed(0)}%</span></div>
-          <hr className="divider" />
+          {totals.comision > 0 && <div className="summary-row"><span className="l">Comisión del método</span><span className="r">−{L(totals.comision)}</span></div>}
           <div className="summary-row"><span className="l">Cobrado hoy</span><span className="r" style={{ color: 'var(--ok)' }}>{L(totals.cobrado)}</span></div>
-          <div className="summary-row"><span className="l">Saldo</span><span className="r" style={{ color: totals.saldo > 0 ? 'var(--warn)' : 'var(--muted)' }}>{L(totals.saldo)}</span></div>
+          <div className="summary-row"><span className="l">Por cobrar</span><span className="r" style={{ color: totals.saldo > 0 ? 'var(--warn)' : 'var(--muted)' }}>{L(totals.saldo)}</span></div>
+          {totals.puntos > 0 && (<>
+            <hr className="divider" />
+            <div className="summary-row positive"><span className="l">Recibe</span><span className="r">{fmtPts(totals.puntos)}</span></div>
+            <div className="summary-row"><span className="l">Vencen</span><span className="r">{totals.vence ? fmtFechaLarga(totals.vence) : 'No vencen'}</span></div>
+          </>)}
           <button className="btn primary" style={{ width: '100%', justifyContent: 'center', marginTop: 16, padding: 14 }} disabled={!canConfirm} onClick={onConfirm}>
             <Icon name="check" size={13} /> Registrar venta{nextN ? ` #${nextN}` : ''}
           </button>
@@ -1012,7 +1045,12 @@ function PasoCobro({ payConfig, pay, setPay, cobro, setCobro, anticipo, setAntic
   );
 }
 
-function VentaCreada({ venta: v, onReset, onOpen }) {
+// La venta recién hecha: lo que compró, cuántos puntos recibe y, lo más
+// importante, el enlace de su portal para mandárselo (se publica solo).
+function VentaCreada({ venta: v, onReset, onOpen, onAbrirCliente }) {
+  const pts = puntosDeVenta(v);
+  const vence = venceDeVenta(v);
+  const saldo = ventaSaldo(v);
   return (
     <div>
       <div className="order-hero">
@@ -1022,36 +1060,38 @@ function VentaCreada({ venta: v, onReset, onOpen }) {
         </div>
         <div className="ord-meta">
           <div className="k">Cliente</div><div className="v">{v.cliente}{v.empresa ? ` · ${v.empresa}` : ''}</div>
-          <div className="k">Total</div><div className="v">{L(v.total)}</div>
-          <div className="k">Saldo</div><div className="v" style={{ color: ventaSaldo(v) > 0 ? 'var(--warn)' : 'var(--ok)' }}>{L(ventaSaldo(v))}</div>
+          <div className="k">Plan</div><div className="v">{(v.items || []).map(i => `${i.nombre}${num(i.q) > 1 ? ` ×${i.q}` : ''}`).join(', ')} · {L(v.total)}</div>
+          {pts > 0 && <><div className="k">Recibe</div><div className="v" style={{ color: 'var(--ok)' }}>{fmtPts(pts)}{vence ? ` · vencen el ${fmtFechaLarga(vence)}` : ''}</div></>}
+          <div className="k">Cobro</div><div className="v" style={{ color: saldo > 0 ? 'var(--warn)' : 'var(--ok)' }}>{saldo > 0 ? `Por cobrar ${L(saldo)}` : 'Pagado'}</div>
         </div>
       </div>
-      <div className="panel crop" style={{ marginTop: 20 }}>
-        <div className="panel-body">
-          {v.items.map((i, idx) => (
-            <div key={idx} className="summary-row">
-              <span style={{ color: 'var(--text)', fontFamily: 'var(--font-body)', fontSize: 'var(--fs-m)' }}>
-                {i.nombre}{i.q > 1 && <span className="dim"> ×{i.q}</span>}
-                {i.descripcion && <span className="dim" style={{ display: 'block', fontSize: 'var(--fs-s)' }}>{i.descripcion}</span>}
-              </span>
-              <span className="r">{L(i.precio * i.q)}</span>
-            </div>
-          ))}
-        </div>
+      <div style={{ marginTop: 20, maxWidth: 760 }}>
+        {/* Se publica cuando la venta (y la ficha del cliente) ya están guardadas. */}
+        {v.n && v.clienteId
+          ? <CompartirPortal clienteId={v.clienteId} nombre={v.cliente} telefono={v.telefono} email={v.email} puntos={pts} auto />
+          : window.db ? <div className="pc"><p className="pc-texto">Cuando termine de guardarse la venta aparece el enlace de su portal para mandárselo.</p></div> : null}
+      </div>
+      <div className="venta-pasos">
+        <div><b>1</b> Le mandás el enlace de su portal.</div>
+        <div><b>2</b> Reparte sus puntos en piezas y envía el pedido.</div>
+        <div><b>3</b> Lo agendás en Pedidos y entra al tablero.</div>
       </div>
       <div style={{ display: 'flex', gap: 10, marginTop: 20, flexWrap: 'wrap' }}>
         <button className="btn primary" onClick={onReset}><Icon name="plus" size={12} /> Nueva venta</button>
-        <button className="btn" onClick={onOpen} disabled={!v.n}><Icon name="list" size={12} /> Ver en ventas</button>
+        {onAbrirCliente && v.clienteId && <button className="btn" onClick={() => onAbrirCliente(v.clienteId)} disabled={!v.n}><Icon name="user" size={12} /> Ver la ficha del cliente</button>}
+        <button className="btn" onClick={onOpen} disabled={!v.n}><Icon name="list" size={12} /> Ver la venta</button>
       </div>
     </div>
   );
 }
 
 // ═══════════════════════ VENTAS ═══════════════════════
-const FILTROS0 = { q: '', estado: 'all', pago: 'all', categoria: 'all', canal: 'all', fecha: 'all', desde: '', hasta: '' };
+// Una venta es una compra de puntos (ADR-0005): activa o anulada, y su cobro.
+// El trabajo no se sigue acá: vive en Pedidos y en el tablero.
+const FILTROS0 = { q: '', estado: 'all', pago: 'all', canal: 'all', fecha: 'all', desde: '', hasta: '' };
 
-function Ventas({ ventas, config, onUpdate, onDelete, onDuplicate, onAbono, focusN, onFocusConsumed }) {
-  const { payConfig, categorias, canales } = config;
+function Ventas({ ventas, config, onUpdate, onDelete, onDuplicate, onAbono, focusN, onFocusConsumed, onAbrirCliente }) {
+  const { payConfig, canales } = config;
   const [f, setF] = useState(FILTROS0);
   const [sort, setSort] = useState({ col: 'n', dir: 'desc' });
   const [openN, setOpenN] = useState(null);
@@ -1060,10 +1100,10 @@ function Ventas({ ventas, config, onUpdate, onDelete, onDuplicate, onAbono, focu
   useEffect(() => { if (focusN) { setOpenN(focusN); onFocusConsumed(); } }, [focusN]);
 
   const filtered = ventas.filter(v => {
-    if (f.estado !== 'all' && v.estado !== f.estado) return false;
+    if (f.estado === 'activas' && !esActiva(v)) return false;
+    if (f.estado === 'anuladas' && esActiva(v)) return false;
     if (f.pago !== 'all' && pagoEstado(v) !== f.pago) return false;
     if (f.canal !== 'all' && v.canal !== f.canal) return false;
-    if (f.categoria !== 'all' && !(v.items || []).some(i => i.categoria === f.categoria)) return false;
     if (f.q) {
       const hay = norm(`${v.n} ${v.cliente} ${v.empresa} ${(v.items || []).map(i => `${i.nombre} ${i.descripcion}`).join(' ')}`);
       if (!hay.includes(norm(f.q))) return false;
@@ -1075,8 +1115,8 @@ function Ventas({ ventas, config, onUpdate, onDelete, onDuplicate, onAbono, focu
     return true;
   });
 
-  const val = (v, col) => col === 'total' ? num(v.total) : col === 'saldo' ? ventaSaldo(v) : col === 'ganancia' ? ventaGanancia(v, payConfig)
-    : col === 'fecha' ? v.fecha : col === 'entrega' ? (v.entrega || '9999') : col === 'cliente' ? norm(v.cliente) : col === 'estado' ? ESTADOS.indexOf(v.estado) : v.n;
+  const val = (v, col) => col === 'total' ? num(v.total) : col === 'saldo' ? ventaSaldo(v) : col === 'puntos' ? puntosDeVenta(v)
+    : col === 'fecha' ? v.fecha : col === 'cliente' ? norm(v.cliente) : v.n;
   const sorted = [...filtered].sort((a, b) => {
     const va = val(a, sort.col), vb = val(b, sort.col);
     return (va < vb ? -1 : va > vb ? 1 : 0) * (sort.dir === 'asc' ? 1 : -1);
@@ -1088,19 +1128,19 @@ function Ventas({ ventas, config, onUpdate, onDelete, onDuplicate, onAbono, focu
     total: act.reduce((a, v) => a + num(v.total), 0),
     cobrado: act.reduce((a, v) => a + ventaCobrado(v), 0),
     saldo: act.reduce((a, v) => a + ventaSaldo(v), 0),
-    ganancia: act.reduce((a, v) => a + ventaGanancia(v, payConfig), 0),
+    puntos: act.reduce((a, v) => a + puntosDeVenta(v), 0),
   };
 
   const exportCSV = () => {
     downloadCSV(`axioma-ventas-${today()}.csv`,
-      ['Venta', 'Fecha', 'Cliente', 'Empresa', 'Teléfono', 'Email', 'Canal', 'Servicios', 'Categorías', 'Subtotal', 'Descuento', 'Total', 'Costos', 'Comisión', 'Ganancia', 'Cobrado', 'Saldo', 'Pago', 'Método', 'Estado', 'Entrega', 'Nota'],
+      ['Venta', 'Fecha', 'Cliente', 'Empresa', 'Teléfono', 'Email', 'Canal', 'Plan', 'Puntos', 'Vencen', 'Subtotal', 'Descuento', 'Total', 'Comisión', 'Cobrado', 'Por cobrar', 'Cobro', 'Método', 'Estado', 'Nota'],
       sorted.map(v => [
         v.n, v.fecha, v.cliente, v.empresa, v.telefono, v.email, v.canal,
         (v.items || []).map(i => `${i.nombre}${i.q > 1 ? ' ×' + i.q : ''}${i.descripcion ? ' (' + i.descripcion + ')' : ''}`).join(' | '),
-        [...new Set((v.items || []).map(i => i.categoria))].join(' | '),
-        v.subtotal ?? v.total, v.descuento || 0, v.total, ventaCosto(v), ventaComision(v, payConfig), ventaGanancia(v, payConfig),
+        puntosDeVenta(v) || '', venceDeVenta(v),
+        v.subtotal ?? v.total, v.descuento || 0, v.total, ventaComision(v, payConfig),
         ventaCobrado(v), ventaSaldo(v), PAGO_LABELS[pagoEstado(v)], payConfig.find(p => p.id === v.pay)?.label || v.pay,
-        ESTADO_LABELS[v.estado], v.entrega || '', v.nota || '',
+        esActiva(v) ? 'Activa' : 'Anulada', v.nota || '',
       ]));
   };
 
@@ -1109,7 +1149,7 @@ function Ventas({ ventas, config, onUpdate, onDelete, onDuplicate, onAbono, focu
   const openMenu = (e, kind, v) => {
     e.stopPropagation();
     const r = e.currentTarget.getBoundingClientRect();
-    setMenu({ kind, k: claveVenta(v), x: r.left, y: r.bottom + 4, current: kind === 'estado' ? v.estado : pagoEstado(v) });
+    setMenu({ kind, k: claveVenta(v), x: r.left, y: r.bottom + 4, current: pagoEstado(v) });
   };
   const menuVenta = menu && ventas.find(v => claveVenta(v) === menu.k);
   const pickPago = (id) => {
@@ -1125,7 +1165,8 @@ function Ventas({ ventas, config, onUpdate, onDelete, onDuplicate, onAbono, focu
         <div>
           <div className="page-kicker">Base de datos</div>
           <div className="page-title">Ventas</div>
-          <div className="page-desc">{filtered.length} de {ventas.length} ventas · Total filtrado <span className="mono accent">{L(sum.total)}</span> · Por cobrar <span className="mono" style={{ color: 'var(--warn)' }}>{L(sum.saldo)}</span></div>
+          <div className="page-desc">Cada venta es una compra de puntos: acá se ve lo que entró y lo que falta cobrar. El trabajo que piden los clientes llega a Pedidos.</div>
+          <div className="page-desc" style={{ marginTop: 4 }}>{filtered.length} de {ventas.length} ventas · Total <span className="mono accent">{L(sum.total)}</span> · Por cobrar <span className="mono" style={{ color: 'var(--warn)' }}>{L(sum.saldo)}</span>{sum.puntos > 0 && <> · {fmtPts(sum.puntos)} vendidos</>}</div>
         </div>
         <button className="btn" onClick={exportCSV} disabled={!sorted.length}><Icon name="dl" size={12} /> Excel · {sorted.length}</button>
       </div>
@@ -1136,10 +1177,11 @@ function Ventas({ ventas, config, onUpdate, onDelete, onDuplicate, onAbono, focu
           <input className="fg-input" style={{ width: 200 }} placeholder="# venta, cliente, servicio…" value={f.q} onChange={e => setF(x => ({ ...x, q: e.target.value }))} />
         </div>
         <div className="filter-group">
-          <span className="flabel">Estado</span>
+          <span className="flabel">Ventas</span>
           <select value={f.estado} onChange={e => setF(x => ({ ...x, estado: e.target.value }))}>
-            <option value="all">Todos</option>
-            {ESTADOS.map(s => <option key={s} value={s}>{ESTADO_LABELS[s]}</option>)}
+            <option value="all">Todas</option>
+            <option value="activas">Activas</option>
+            <option value="anuladas">Anuladas</option>
           </select>
         </div>
         <div className="filter-group">
@@ -1149,13 +1191,6 @@ function Ventas({ ventas, config, onUpdate, onDelete, onDuplicate, onAbono, focu
             <option value="pagado">Pagado</option>
             <option value="anticipo">Anticipo</option>
             <option value="pendiente">Por cobrar</option>
-          </select>
-        </div>
-        <div className="filter-group">
-          <span className="flabel">Categoría</span>
-          <select value={f.categoria} onChange={e => setF(x => ({ ...x, categoria: e.target.value }))}>
-            <option value="all">Todas</option>
-            {categorias.map(c => <option key={c} value={c}>{c}</option>)}
           </select>
         </div>
         <div className="filter-group">
@@ -1198,9 +1233,9 @@ function Ventas({ ventas, config, onUpdate, onDelete, onDuplicate, onAbono, focu
               <thead>
                 <tr>
                   {[
-                    { col: 'n', label: 'Venta' }, { col: 'cliente', label: 'Cliente' }, { col: null, label: 'Servicios' },
-                    { col: 'total', label: 'Total', r: 1 }, { col: 'saldo', label: 'Saldo', r: 1 }, { col: 'ganancia', label: 'Ganancia', r: 1 },
-                    { col: null, label: 'Cobro' }, { col: 'estado', label: 'Estado' }, { col: 'entrega', label: 'Entrega' }, { col: 'fecha', label: 'Fecha' }, { col: null, label: '' },
+                    { col: 'n', label: 'Venta' }, { col: 'cliente', label: 'Cliente' }, { col: null, label: 'Plan' },
+                    { col: 'puntos', label: 'Puntos', r: 1 }, { col: 'total', label: 'Total', r: 1 }, { col: 'saldo', label: 'Por cobrar', r: 1 },
+                    { col: null, label: 'Cobro' }, { col: 'fecha', label: 'Fecha' }, { col: null, label: '' },
                   ].map((h, i) => (
                     <th key={i} style={{ textAlign: h.r ? 'right' : 'left', cursor: h.col ? 'pointer' : 'default' }} onClick={h.col ? () => toggleSort(h.col) : undefined}>
                       {h.label}{h.col && <SortIcon col={h.col} />}
@@ -1210,7 +1245,8 @@ function Ventas({ ventas, config, onUpdate, onDelete, onDuplicate, onAbono, focu
               </thead>
               <tbody>
                 {sorted.map(v => {
-                  const cancel = v.estado === 'cancelado';
+                  const cancel = !esActiva(v);
+                  const pts = puntosDeVenta(v);
                   return (
                     <tr key={claveVenta(v)} onClick={() => setOpenN(claveVenta(v))} style={{ opacity: cancel ? 0.5 : 1 }}>
                       <td className="order-n">#{v.n}</td>
@@ -1223,36 +1259,31 @@ function Ventas({ ventas, config, onUpdate, onDelete, onDuplicate, onAbono, focu
                           {(v.items || []).map((i, idx) => (
                             <span key={idx} className="srv-chip" title={i.descripcion || i.nombre}>{i.nombre}{i.q > 1 ? ` ×${i.q}` : ''}</span>
                           ))}
+                          {esVentaVieja(v) && <span className="venta-vieja" title="Se vendió antes del sistema de puntos">Sistema anterior</span>}
                         </div>
                       </td>
+                      <td className="num" style={{ color: cancel || !pts ? 'var(--dim)' : 'var(--ok)', fontWeight: 500, textDecoration: cancel && pts ? 'line-through' : 'none' }}>{pts ? `+${pts.toLocaleString('es-HN')}` : '—'}</td>
                       <td className="num" style={{ textDecoration: cancel ? 'line-through' : 'none' }}>{L(v.total)}</td>
                       <td className="num" style={{ color: ventaSaldo(v) > 0 ? 'var(--warn)' : 'var(--dim)' }}>{ventaSaldo(v) > 0 ? L(ventaSaldo(v)) : '—'}</td>
-                      <td className="num" style={{ color: cancel ? 'var(--dim)' : 'var(--ok)', fontWeight: 500 }}>{cancel ? '—' : L(ventaGanancia(v, payConfig))}</td>
                       <td onClick={e => { if (!cancel && ventaSaldo(v) > 0) openMenu(e, 'pago', v); else e.stopPropagation(); }}>
                         <span style={{ cursor: !cancel && ventaSaldo(v) > 0 ? 'pointer' : 'default', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                           <PagoBadge v={v} />{!cancel && ventaSaldo(v) > 0 && <Icon name="down" size={10} />}
                         </span>
                       </td>
-                      <td onClick={e => openMenu(e, 'estado', v)}>
-                        <span style={{ cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                          <EstadoBadge s={v.estado} /><Icon name="down" size={10} />
-                        </span>
-                      </td>
-                      <td className="mono" style={{ fontSize: 'var(--fs-s)', color: entregaVencida(v) ? 'var(--danger)' : 'var(--muted)' }}>
-                        {v.entrega ? fmtFecha(v.entrega) : '—'}{entregaVencida(v) && ' ⚠'}
-                      </td>
-                      <td className="mono" style={{ fontSize: 'var(--fs-s)', color: 'var(--muted)' }}>{fmtFecha(v.fecha)}</td>
+                      <td className="mono" style={{ fontSize: 'var(--fs-s)', color: 'var(--muted)', whiteSpace: 'nowrap' }}>{fmtFecha(v.fecha)}</td>
                       <td onClick={e => e.stopPropagation()}>
-                        <button className="icon-btn danger" title="Eliminar venta"
-                          onClick={() => uiConfirm(DATOS_FUSION ? confirmarCancelar(v) : { title: `Eliminar venta #${v.n}`, message: `Cliente: ${v.cliente}\nTotal: ${L(v.total)}\n\nSi solo se canceló, mejor cambiá el estado a «Cancelado» para conservar el registro.`, confirmLabel: 'Eliminar' }).then(ok => { if (ok) onDelete(claveVenta(v)); })}>
-                          <Icon name="x" size={12} />
-                        </button>
+                        {!cancel && (
+                          <button className="icon-btn danger" title="Anular venta"
+                            onClick={() => uiConfirm(DATOS_FUSION ? confirmarCancelar(v) : { title: `Eliminar venta #${v.n}`, message: `Cliente: ${v.cliente}\nTotal: ${L(v.total)}`, confirmLabel: 'Eliminar' }).then(ok => { if (ok) onDelete(claveVenta(v)); })}>
+                            <Icon name="x" size={12} />
+                          </button>
+                        )}
                       </td>
                     </tr>
                   );
                 })}
                 {sorted.length === 0 && (
-                  <tr><td colSpan="11" style={{ textAlign: 'center', padding: 32, color: 'var(--muted)', cursor: 'default' }} className="mono">Ninguna venta coincide con los filtros</td></tr>
+                  <tr><td colSpan="9" style={{ textAlign: 'center', padding: 32, color: 'var(--muted)', cursor: 'default' }} className="mono">Ninguna venta coincide con los filtros</td></tr>
                 )}
               </tbody>
             </table>
@@ -1265,17 +1296,12 @@ function Ventas({ ventas, config, onUpdate, onDelete, onDuplicate, onAbono, focu
               <span className="muted">Total <span style={{ color: 'var(--text)' }}>{L(sum.total)}</span></span>
               <span className="muted">Cobrado <span style={{ color: 'var(--ok)' }}>{L(sum.cobrado)}</span></span>
               <span className="muted">Por cobrar <span style={{ color: 'var(--warn)' }}>{L(sum.saldo)}</span></span>
-              <span className="muted">Ganancia <span style={{ color: 'var(--text)' }}>{L(sum.ganancia)}</span></span>
+              {sum.puntos > 0 && <span className="muted">Puntos <span style={{ color: 'var(--text)' }}>{sum.puntos.toLocaleString('es-HN')}</span></span>}
             </div>
           </div>
         )}
       </div>
 
-      <PickMenu
-        menu={menu && menu.kind === 'estado' ? menu : null}
-        options={ESTADOS.map(s => ({ id: s, node: <EstadoBadge s={s} /> }))}
-        onPick={(s) => { onUpdate(menu.k, { estado: s }); setMenu(null); }}
-        onClose={() => setMenu(null)} />
       <PickMenu
         menu={menu && menu.kind === 'pago' ? { ...menu, current: null } : null}
         options={[
@@ -1293,6 +1319,7 @@ function Ventas({ ventas, config, onUpdate, onDelete, onDuplicate, onAbono, focu
             onUpdate={(patch) => onUpdate(claveVenta(v), patch)}
             onAbono={(ab) => onAbono(claveVenta(v), ab)}
             onDuplicate={() => { setOpenN(null); onDuplicate(v); }}
+            onAbrirCliente={onAbrirCliente && v.clienteId ? () => { setOpenN(null); onAbrirCliente(v.clienteId); } : null}
             onDelete={() => uiConfirm(DATOS_FUSION ? confirmarCancelar(v) : { title: `Eliminar venta #${v.n}`, message: `Cliente: ${v.cliente}\nTotal: ${L(v.total)}`, confirmLabel: 'Eliminar' }).then(ok => { if (ok) { setOpenN(null); onDelete(claveVenta(v)); } })} />
         );
       })()}
@@ -1300,9 +1327,17 @@ function Ventas({ ventas, config, onUpdate, onDelete, onDuplicate, onAbono, focu
   );
 }
 
-function VentaModal({ venta: v, config, onClose, onUpdate, onAbono, onDuplicate, onDelete }) {
+// El detalle de una venta: una compra de puntos. Qué compró, cuántos puntos
+// le dio y hasta cuándo, el cobro y el portal para mandarle el enlace. Sin
+// estado de trabajo ni entrega: el trabajo lo pide el cliente desde su portal
+// y se sigue en Pedidos y en el tablero.
+function VentaModal({ venta: v, config, onClose, onUpdate, onAbono, onDuplicate, onDelete, onAbrirCliente }) {
   const { payConfig } = config;
   const saldo = ventaSaldo(v);
+  const activa = esActiva(v);
+  const vieja = esVentaVieja(v);
+  const pts = puntosDeVenta(v);
+  const vence = venceDeVenta(v);
   const [ab, setAb] = useState({ monto: saldo > 0 ? String(saldo) : '', fecha: today(), metodo: v.pay });
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(null);
@@ -1315,9 +1350,7 @@ function VentaModal({ venta: v, config, onClose, onUpdate, onAbono, onDuplicate,
     const items = draft.items.map(({ key, ...i }) => ({ ...i, precio: num(i.precio), costo: num(i.costo), q: num(i.q) || 1 }));
     const subtotal = items.reduce((a, i) => a + i.precio * i.q, 0);
     const descuento = Math.min(subtotal, Math.max(0, num(draft.descuento)));
-    // Con productos de ficha, la entrega es el fin del último (se movió el inicio).
-    const fin = items.filter(i => i.ficha && i.inicio).map(i => LoopaFicha.rango(i.inicio, LoopaFicha.normalizarFicha(i.ficha).duracion).fin).sort().pop();
-    onUpdate({ items, subtotal, descuento, total: subtotal - descuento, ...(fin && fin !== v.entrega ? { entrega: fin } : {}) });
+    onUpdate({ items, subtotal, descuento, total: subtotal - descuento });
     setEditing(false);
   };
   const updD = (key, patch) => setDraft(d => ({ ...d, items: d.items.map(i => i.key === key ? { ...i, ...patch } : i) }));
@@ -1327,16 +1360,32 @@ function VentaModal({ venta: v, config, onClose, onUpdate, onAbono, onDuplicate,
     if (m <= 0) return;
     onAbono({ id: uid('AB'), fecha: ab.fecha || today(), monto: m, metodo: ab.metodo });
   };
-  const delAbono = (id) => uiConfirm({ title: 'Quitar este cobro', message: 'El saldo de la venta vuelve a subir.', confirmLabel: 'Quitar' })
+  const delAbono = (id) => uiConfirm({ title: 'Quitar este cobro', message: 'Lo que falta cobrar de la venta vuelve a subir.', confirmLabel: 'Quitar' })
     .then(ok => { if (ok) onUpdate({ abonos: (v.abonos || []).filter(a => a.id !== id) }); });
+  const reactivar = () => uiConfirm({
+    title: `Reactivar la venta #${v.n}`,
+    message: pts ? `Sus ${fmtPts(pts)} vuelven a estar disponibles para el cliente (menos los que ya vencieron).` : 'La venta vuelve a contar en los totales.',
+    confirmLabel: 'Reactivar',
+  }).then(ok => { if (ok) onUpdate({ estado: 'pendiente' }); });
 
-  const costo = ventaCosto(v), com = ventaComision(v, payConfig), gan = ventaGanancia(v, payConfig);
+  const com = ventaComision(v, payConfig);
+  // Historial: sólo lo que le pasó a la venta (registrada, anulada, reactivada).
+  const historial = [];
+  (v.estadoLog || []).forEach((e, i) => {
+    const anulada = e.estado === 'cancelado';
+    const antes = historial.length ? historial[historial.length - 1].anulada : null;
+    if (i === 0) historial.push({ label: anulada ? 'Anulada' : 'Registrada', ts: e.ts, anulada });
+    else if (anulada !== antes) historial.push({ label: anulada ? 'Anulada' : 'Reactivada', ts: e.ts, anulada });
+  });
 
   return (
-    <Modal kicker={`Venta · ${fmtFechaLarga(v.fecha)}`} title={<span>#{v.n} · {v.cliente}</span>} onClose={onClose} width={760}
+    <Modal kicker={`Venta · ${fmtFechaLarga(v.fecha)}`} title={<span>#{v.n} · {v.cliente}{!activa && <span className="venta-anulada">Anulada</span>}</span>} onClose={onClose} width={760}
       footer={<>
-        <button className="btn sm ghost" style={{ color: 'var(--danger)', marginRight: 'auto' }} onClick={onDelete}><Icon name="trash" size={12} /> Eliminar</button>
-        <button className="btn sm" onClick={onDuplicate} title="Crea una venta nueva con el mismo cliente y servicios"><Icon name="copy" size={12} /> Vender de nuevo</button>
+        {activa
+          ? <button className="btn sm ghost" style={{ color: 'var(--danger)', marginRight: 'auto' }} onClick={onDelete}><Icon name="x" size={12} /> Anular venta</button>
+          : <button className="btn sm ghost" style={{ marginRight: 'auto' }} onClick={reactivar}><Icon name="check" size={12} /> Reactivar venta</button>}
+        {onAbrirCliente && <button className="btn sm" onClick={onAbrirCliente}><Icon name="user" size={12} /> Ficha del cliente</button>}
+        <button className="btn sm" onClick={onDuplicate} title="Una venta nueva para este cliente"><Icon name="plus" size={12} /> Vender otro plan</button>
         <button className="btn sm primary" onClick={onClose}>Listo</button>
       </>}>
 
@@ -1347,27 +1396,27 @@ function VentaModal({ venta: v, config, onClose, onUpdate, onAbono, onDuplicate,
           <div className="mono dim" style={{ fontSize: 'var(--fs-s)', marginTop: 2 }}>{[v.telefono, v.email, v.canal].filter(Boolean).join(' · ')}</div>
         </div>
         <div className="kv">
-          <div className="k">Estado del trabajo</div>
-          <div className="chips" style={{ marginTop: 4 }}>
-            {ESTADOS.map(s => <button key={s} className={`chipbtn ${v.estado === s ? 'on' : ''}`} onClick={() => onUpdate({ estado: s })}>{ESTADO_LABELS[s]}</button>)}
-          </div>
-          {v.produccion && <div className="mono dim" style={{ fontSize: 'var(--fs-s)', marginTop: 6 }}>{produccionTexto(v.produccion)}</div>}
-        </div>
-        <div className="field">
-          <label>Fecha de venta</label>
-          <input className="input mini mono" type="date" value={v.fecha} onChange={e => e.target.value && (!DATOS_FUSION || fechaValida(e.target.value)) && onUpdate({ fecha: e.target.value })} style={{ colorScheme: 'dark' }} />
-        </div>
-        <div className="field">
-          <label>Entrega {entregaVencida(v) && <span style={{ color: 'var(--danger)' }}>· vencida</span>}</label>
-          <input className="input mini mono" type="date" value={v.entrega || ''} onChange={e => (!DATOS_FUSION || !e.target.value || fechaValida(e.target.value)) && onUpdate({ entrega: e.target.value })} style={{ colorScheme: 'dark' }} />
+          <div className="k">{vieja ? 'Venta del sistema anterior' : 'Puntos de esta venta'}</div>
+          {vieja
+            ? <div className="muted" style={{ fontSize: 'var(--fs-s)', marginTop: 4, lineHeight: 1.5 }}>Se vendió antes de los puntos: no le dio puntos al cliente. Su trabajo sigue en el tablero.</div>
+            : <>
+                <div className="v" style={{ color: activa ? 'var(--ok)' : 'var(--dim)', textDecoration: activa ? 'none' : 'line-through' }}>+{fmtPts(pts)}</div>
+                <div className="mono dim" style={{ fontSize: 'var(--fs-s)', marginTop: 2 }}>{!activa ? 'Anulados: ya no se pueden usar' : vence ? `Vencen el ${fmtFechaLarga(vence)}` : 'No vencen'}</div>
+              </>}
         </div>
       </div>
 
+      {activa && !vieja && v.clienteId && (
+        <div style={{ marginBottom: 22 }}>
+          <CompartirPortal clienteId={v.clienteId} nombre={v.cliente} telefono={v.telefono} email={v.email} puntos={pts} compacto />
+        </div>
+      )}
+
       <div className="sec-head">
-        <span>Servicios</span>
-        {!editing
+        <span>{vieja ? 'Servicios' : 'Plan'}</span>
+        {activa && (!editing
           ? <button className="linkbtn" onClick={startEdit}><Icon name="edit" size={11} /> Editar</button>
-          : <span style={{ display: 'flex', gap: 8 }}><button className="btn sm ghost" onClick={() => setEditing(false)}>Cancelar</button><button className="btn sm primary" onClick={saveEdit}>Guardar</button></span>}
+          : <span style={{ display: 'flex', gap: 8 }}><button className="btn sm ghost" onClick={() => setEditing(false)}>Cancelar</button><button className="btn sm primary" onClick={saveEdit}>Guardar</button></span>)}
       </div>
       {!editing ? (
         <div style={{ marginBottom: 20 }}>
@@ -1375,10 +1424,10 @@ function VentaModal({ venta: v, config, onClose, onUpdate, onAbono, onDuplicate,
             <div key={idx} className="summary-row" style={{ gap: 12, borderBottom: '1px solid var(--line)' }}>
               <span style={{ color: 'var(--text)', fontFamily: 'var(--font-body)', fontSize: 'var(--fs-m)' }}>
                 <b style={{ fontWeight: 500 }}>{i.nombre}</b>{i.q > 1 && <span className="dim"> · {i.q} × {L(i.precio)}</span>}
-                <span className="mono dim" style={{ fontSize: 'var(--fs-s)', marginLeft: 8 }}>{i.categoria}</span>
+                {i.puntos && <span className="service-model pts" style={{ marginLeft: 8 }}>+{fmtPts(LoopaPuntos.normalizarPaquete(i.puntos).cantidad * (num(i.q) || 1))}</span>}
                 {i.descripcion && <span className="muted" style={{ display: 'block', fontSize: 'var(--fs-s)', marginTop: 2 }}>{i.descripcion}</span>}
               </span>
-              <span className="r" style={{ textAlign: 'right' }}>{L(i.precio * i.q)}{i.costo > 0 && <span className="dim" style={{ display: 'block', fontSize: 'var(--fs-s)' }}>costo {L(i.costo * i.q)}</span>}</span>
+              <span className="r" style={{ textAlign: 'right' }}>{L(i.precio * i.q)}</span>
             </div>
           ))}
         </div>
@@ -1390,23 +1439,20 @@ function VentaModal({ venta: v, config, onClose, onUpdate, onAbono, onDuplicate,
                 <div style={{ flex: 1 }} className="srv-name">{i.nombre}</div>
                 {draft.items.length > 1 && <button className="icon-btn danger" onClick={() => setDraft(d => ({ ...d, items: d.items.filter(x => x.key !== i.key) }))}><Icon name="x" size={12} /></button>}
               </div>
-              {i.ficha ? (
-                // Producto con ficha: precio y entregas fijos; sólo se puede mover el inicio.
+              {i.puntos ? (
+                // Plan de puntos: precio fijo del catálogo; sólo cambia cuántos se llevan.
                 <div className="nv-rango">
-                  <label><span className="mini-lbl">Empieza</span>
-                    <input className="input mini mono" type="date" value={i.inicio} onChange={e => e.target.value && updD(i.key, { inicio: e.target.value, costo: String(costoLinea({ ...i, inicio: e.target.value })) })} style={{ colorScheme: 'dark' }} /></label>
-                  <span className="nv-rango-flecha">→</span>
-                  <div><span className="mini-lbl">Termina</span><div className="mono nv-rango-fin">{fmtFechaLarga(LoopaFicha.rango(i.inicio, LoopaFicha.normalizarFicha(i.ficha).duracion)?.fin)}</div></div>
-                  <div className="nv-rango-n mono">{L(i.precio)}</div>
+                  <label><span className="mini-lbl">Cant.</span><Qty value={i.q} onChange={q => updD(i.key, { q: String(q).replace(/\D/g, '') })} /></label>
+                  <div><span className="mini-lbl">Recibe</span><div className="mono nv-rango-fin">+{fmtPts(LoopaPuntos.normalizarPaquete(i.puntos).cantidad * (num(i.q) || 1))}</div></div>
+                  <div className="nv-rango-n mono">{L(num(i.precio) * (num(i.q) || 1))}</div>
                 </div>
-              ) : (<>
-                <textarea className="input mini" rows="1" style={{ marginTop: 8 }} value={i.descripcion} placeholder="Detalle" onChange={e => updD(i.key, { descripcion: e.target.value })} />
+              ) : (
+                // Venta del sistema anterior: precio y cantidad (sin costos por venta).
                 <div className="ln-grid">
                   <label><span className="mini-lbl">Precio</span><input className="input mini mono" value={i.precio} onChange={e => updD(i.key, { precio: e.target.value })} /></label>
                   <label><span className="mini-lbl">Cant.</span><Qty value={i.q} onChange={q => updD(i.key, { q })} /></label>
-                  <label><span className="mini-lbl">Costo</span><input className="input mini mono" value={i.costo} onChange={e => updD(i.key, { costo: e.target.value })} /></label>
                 </div>
-              </>)}
+              )}
             </div>
           ))}
           <label style={{ display: 'flex', alignItems: 'center', gap: 10, justifyContent: 'flex-end' }}>
@@ -1419,10 +1465,9 @@ function VentaModal({ venta: v, config, onClose, onUpdate, onAbono, onDuplicate,
       <div className="fin-strip">
         {[
           { l: 'Total', v: L(v.total) },
-          { l: 'Costos', v: '−' + L(costo) },
-          { l: 'Comisión', v: com > 0 ? '−' + L(com) : '—' },
-          { l: 'Ganancia', v: L(gan), c: 'var(--ok)' },
-          { l: 'Saldo', v: L(saldo), c: saldo > 0 ? 'var(--warn)' : 'var(--dim)' },
+          { l: 'Cobrado', v: L(ventaCobrado(v)), c: 'var(--ok)' },
+          { l: 'Por cobrar', v: activa ? L(saldo) : '—', c: saldo > 0 ? 'var(--warn)' : 'var(--dim)' },
+          ...(com > 0 ? [{ l: 'Comisión del método', v: '−' + L(com) }] : []),
         ].map(x => (
           <div key={x.l}><div className="k">{x.l}</div><div className="v" style={{ color: x.c }}>{x.v}</div></div>
         ))}
@@ -1441,10 +1486,10 @@ function VentaModal({ venta: v, config, onClose, onUpdate, onAbono, onDuplicate,
           <span className="mono">{fmtFechaLarga(a.fecha)}</span>
           <span className="muted">{payConfig.find(p => p.id === a.metodo)?.label || a.metodo}</span>
           <span className="mono" style={{ marginLeft: 'auto', color: 'var(--ok)', fontWeight: 500 }}>{L(a.monto)}</span>
-          <button className="icon-btn danger" onClick={() => delAbono(a.id)} title="Quitar cobro"><Icon name="x" size={11} /></button>
+          {activa && <button className="icon-btn danger" onClick={() => delAbono(a.id)} title="Quitar cobro"><Icon name="x" size={11} /></button>}
         </div>
       ))}
-      {saldo > 0 && v.estado !== 'cancelado' && (
+      {saldo > 0 && activa && (
         <div className="abono-add">
           <input className="input mini mono" style={{ width: 130 }} inputMode="decimal" value={ab.monto} onChange={e => setAb(a => ({ ...a, monto: e.target.value }))} placeholder="Monto" />
           <input className="input mini mono" type="date" style={{ width: 150, colorScheme: 'dark' }} value={ab.fecha} onChange={e => setAb(a => ({ ...a, fecha: e.target.value }))} />
@@ -1457,16 +1502,16 @@ function VentaModal({ venta: v, config, onClose, onUpdate, onAbono, onDuplicate,
 
       <div className="field" style={{ marginTop: 22 }}>
         <label>Nota</label>
-        <textarea className="textarea" rows="2" value={nota} onChange={e => setNota(e.target.value)} onBlur={() => { if (nota !== (v.nota || '')) onUpdate({ nota }); }} placeholder="Brief, acuerdos, links…" />
+        <textarea className="textarea" rows="2" value={nota} onChange={e => setNota(e.target.value)} onBlur={() => { if (nota !== (v.nota || '')) onUpdate({ nota }); }} placeholder="Acuerdos, referencias…" />
       </div>
 
-      {(v.estadoLog || []).length > 0 && (
+      {historial.length > 0 && (
         <div style={{ marginTop: 18 }}>
           <div className="mini-lbl">Historial</div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            {v.estadoLog.map((e, i) => (
+            {historial.map((e, i) => (
               <span key={i} className="mono" style={{ fontSize: 'var(--fs-s)', color: 'var(--muted)' }}>
-                {i > 0 && <span className="dim">→ </span>}{ESTADO_LABELS[e.estado] || e.estado} <span className="dim">{formatTs(e.ts)}</span>
+                {i > 0 && <span className="dim">→ </span>}{e.label} <span className="dim">{formatTs(e.ts)}</span>
               </span>
             ))}
           </div>
@@ -1484,9 +1529,13 @@ function Servicios({ servicios, clientes, stats, config, onSave, onDelete, onVen
   const [verArchivados, setVerArchivados] = useState(false);
   const [editing, setEditing] = useState(null); // servicio o {} nuevo
   const [sort, setSort] = useState({ col: 'q', dir: 'desc' });
-  // Ítems (las piezas) y paquetes (armados con ítems).
-  const [vista, setVista] = useState(() => (servicios.some(s => s.clase === 'item') || !servicios.length ? 'items' : 'paquetes'));
-  const esDeVista = (s) => (vista === 'items' ? s.clase === 'item' : s.clase !== 'item');
+  // Ítems (las piezas), combos (armados con ítems, se piden con puntos) y
+  // paquetes de puntos (lo que compra el cliente). ADR-0005.
+  const [vista, setVista] = useState('puntos');
+  const vistaDe = (s) => (s.clase === 'item' ? 'items' : s.clase === 'puntos' ? 'puntos' : 'paquetes');
+  const esDeVista = (s) => vistaDe(s) === vista;
+  const itemsPorId = useMemo(() => Object.fromEntries(servicios.filter(s => s.clase === 'item').map(s => [s.id, s])), [servicios]);
+  const NUEVO = { items: ['item', 'Nuevo ítem', 'Crear el primer ítem'], paquetes: ['paquete', 'Nuevo combo', 'Crear el primer combo'], puntos: ['puntos', 'Nuevo plan', 'Crear el primer plan'] }[vista];
 
   const list = servicios.filter(s =>
     esDeVista(s) &&
@@ -1494,12 +1543,23 @@ function Servicios({ servicios, clientes, stats, config, onSave, onDelete, onVen
     (cat === 'all' || s.categoria === cat) &&
     (modelo === 'all' || modeloServicio(s) === modelo) &&
     (!q || norm(`${s.nombre} ${s.categoria} ${s.descripcion} ${modeloLabel(s)} ${clientes.find(c => c.id === s.clienteIdEspecial)?.nombre || ''}`).includes(norm(q))));
+  // Lo que vale cada servicio en lempiras. Ítems y combos se piden con puntos:
+  // su precio base es lo que valen sus puntos a precio de lista (cada punto,
+  // LoopaPuntos.VALOR) y su margen se mide con el punto más barato que se vende.
+  const refPunto = puntoMasBarato(servicios);
+  const valorServicio = (s) => {
+    const pts = puntosServicio(s, itemsPorId);
+    const conPuntos = s.clase === 'item' || s.clase === 'paquete';
+    const base = conPuntos ? (pts > 0 ? LoopaPuntos.enLempiras(pts) : null) : num(s.precio);
+    const ingreso = conPuntos ? (refPunto && pts > 0 ? pts * refPunto.valor : null) : (!s.clase && num(s.precio) > 0 ? num(s.precio) : null);
+    return { pts, base, margen: ingreso > 0 ? ((ingreso - num(s.costo)) / ingreso) * 100 : null };
+  };
   const val = (s, col) => {
     const st = stats[s.id] || {};
     if (col === 'nombre') return norm(s.nombre);
     if (col === 'categoria') return norm(s.categoria);
-    if (col === 'precio') return num(s.precio);
-    if (col === 'margen') return num(s.precio) > 0 ? (num(s.precio) - num(s.costo)) / num(s.precio) : -1;
+    if (col === 'precio') { const b = valorServicio(s).base; return b == null ? -1 : b; }
+    if (col === 'margen') { const m = valorServicio(s).margen; return m == null ? -1 : m; }
     if (col === 'ingresos') return st.ingresos || 0;
     if (col === 'ultima') return st.ultima || '';
     return st.q || 0;
@@ -1529,15 +1589,17 @@ function Servicios({ servicios, clientes, stats, config, onSave, onDelete, onVen
         <div>
           <div className="page-kicker">Catálogo</div>
           <div className="page-title">Servicios</div>
-          <div className="page-desc">{vista === 'items'
-            ? 'Las piezas: Post, Reel, Logo, Sesión de fotos… Cada ítem trae su tipo de tarjeta, su proceso, su costo y su precio si se vende suelto.'
-            : 'Los paquetes se arman con ítems: cuántos trae, cuándo cae cada uno y en cuánto tiempo. La utilidad sale sola.'} {activos} activos{archivados > 0 ? ` · ${archivados} archivados` : ''}.</div>
+          <div className="page-desc">{{
+            items: `Las piezas: Post, Reel, Logo, Sesión de fotos… Cada ítem trae su tipo de tarjeta, su proceso, su costo y sus puntos (cada punto vale ${L(LoopaPuntos.VALOR)}). El cliente los elige con sus puntos desde su portal.`,
+            paquetes: 'Los combos se arman con ítems y se piden con puntos: son armados sugeridos. Sus puntos salen de los de cada ítem.',
+            puntos: `Lo que compra el cliente: puntos para repartir entre los ítems desde su portal. Cada punto vale ${L(LoopaPuntos.VALOR)}; los planes grandes regalan puntos.`,
+          }[vista]} {activos} activos{archivados > 0 ? ` · ${archivados} archivados` : ''}.</div>
         </div>
-        <button className="btn primary" onClick={() => setEditing({ clase: vista === 'items' ? 'item' : 'paquete' })}><Icon name="plus" size={12} /> {vista === 'items' ? 'Nuevo ítem' : 'Nuevo paquete'}</button>
+        <button className="btn primary" onClick={() => setEditing({ clase: NUEVO[0] })}><Icon name="plus" size={12} /> {NUEVO[1]}</button>
       </div>
 
       <div className="pestanas" role="tablist" style={{ marginBottom: 16 }}>
-        {[['items', 'Ítems', servicios.filter(s => s.clase === 'item' && s.activo !== false).length], ['paquetes', 'Paquetes', servicios.filter(s => s.clase !== 'item' && s.activo !== false).length]].map(([id, l, n]) => (
+        {[['puntos', 'Planes'], ['items', 'Ítems']].map(([id, l]) => [id, l, servicios.filter(s => vistaDe(s) === id && s.activo !== false).length]).map(([id, l, n]) => (
           <button key={id} role="tab" aria-selected={vista === id} className={`pestana ${vista === id ? 'on' : ''}`} onClick={() => setVista(id)}>{l} · {n}</button>
         ))}
       </div>
@@ -1570,11 +1632,13 @@ function Servicios({ servicios, clientes, stats, config, onSave, onDelete, onVen
 
       <div className="panel crop">
         {!servicios.some(esDeVista) ? (
-          <Empty icon="tag" title={vista === 'items' ? 'Todavía no hay ítems' : 'Todavía no hay paquetes'}>
-            {vista === 'items'
-              ? <>Empezá por las piezas: <b>Post</b>, <b>Reel</b>, <b>Logo</b>, <b>Sesión de fotos</b>… Cada una con su proceso y su costo.</>
-              : <>Un paquete junta ítems: por ejemplo, <b>8 posts repartidos + 4 reels los jueves</b> en un mes.</>}
-            <div style={{ marginTop: 14 }}><button className="btn primary" onClick={() => setEditing({ clase: vista === 'items' ? 'item' : 'paquete' })}><Icon name="plus" size={12} /> {vista === 'items' ? 'Crear el primer ítem' : 'Crear el primer paquete'}</button></div>
+          <Empty icon="tag" title={{ items: 'Todavía no hay ítems', paquetes: 'Todavía no hay combos', puntos: 'Todavía no hay planes' }[vista]}>
+            {{
+              items: <>Empezá por las piezas: <b>Post</b>, <b>Reel</b>, <b>Logo</b>, <b>Sesión de fotos</b>… Cada una con su proceso, su costo y sus puntos.</>,
+              paquetes: <>Un combo junta ítems: por ejemplo, <b>8 posts repartidos + 4 reels los jueves</b> en un mes. El cliente lo pide con sus puntos.</>,
+              puntos: <>Por ejemplo, <b>100 puntos</b> que vencen a los 90 días. El cliente los compra en Nueva venta y los reparte entre los ítems desde su portal.</>,
+            }[vista]}
+            <div style={{ marginTop: 14 }}><button className="btn primary" onClick={() => setEditing({ clase: NUEVO[0] })}><Icon name="plus" size={12} /> {NUEVO[2]}</button></div>
           </Empty>
         ) : (
           <div className="tbl-wrap" style={{ overflowX: 'auto' }}>
@@ -1595,7 +1659,12 @@ function Servicios({ servicios, clientes, stats, config, onSave, onDelete, onVen
               <tbody>
                 {sorted.map(s => {
                   const st = stats[s.id] || {};
-                  const margen = num(s.precio) > 0 ? ((num(s.precio) - num(s.costo)) / num(s.precio)) * 100 : null;
+                  // Combos con puntos y paquetes de puntos no tienen margen propio: se mide al gastar los puntos.
+                  const conPuntos = LoopaFicha.cobroCombo(s) === 'puntos';
+                  const { pts, base, margen } = valorServicio(s);
+                  const pideConPuntos = s.clase === 'item' || s.clase === 'paquete';
+                  const aprox = conPuntos && LoopaFicha.normalizarFicha(s.ficha).entregables.some(e => e.patron.tipo === 'semanal');
+                  const rel = s.clase === 'puntos' ? LoopaPuntos.relacion(s.puntos, s.precio) : null;
                   return (
                     <tr key={s.id} onClick={() => setEditing(s)} style={{ opacity: s.activo === false ? 0.45 : 1 }}>
                       <td>
@@ -1604,22 +1673,24 @@ function Servicios({ servicios, clientes, stats, config, onSave, onDelete, onVen
                       </td>
                       <td className="service-model-cell">
                         <div className="service-badges">
-                          <span className={`service-model ${modeloServicio(s)}`}>{modeloLabel(s)}</span>
+                          {s.clase === 'puntos' ? <span className="service-model puntos">Plan de puntos</span> : <span className={`service-model ${modeloServicio(s)}`}>{modeloLabel(s)}</span>}
+                          {pts > 0 && (s.clase !== 'paquete' || conPuntos) && <span className="service-model pts" title={s.clase === 'puntos' ? 'Puntos que da' : 'Lo que cuesta pedirlo con puntos'}>{aprox ? '≈ ' : ''}{fmtPts(pts)}</span>}
+                          {rel && rel.regalo > 0 && <span className="service-model pts" title={`${L(rel.porPunto)} por punto (lista ${L(LoopaPuntos.VALOR)})`}>+{fmtPts(rel.regalo)} de regalo</span>}
                           {s.recomendado === true && <span className="service-recommended">Recomendado</span>}
                           {modeloServicio(s) === 'especial' && <span className="service-special-client">{clientes.find(c => c.id === s.clienteIdEspecial)?.nombre || 'Cliente sin asignar'}</span>}
                         </div>
                       </td>
                       <td><span className="srv-chip">{s.categoria}</span></td>
-                      <td className="mono muted" style={{ fontSize: 'var(--fs-s)' }}>{s.clase === 'item' ? `${LoopaFicha.normalizarItem(s.item).dias} d de producción` : s.ficha ? LoopaFicha.describirDuracion(LoopaFicha.normalizarFicha(s.ficha).duracion) : '—'}</td>
+                      <td className="mono muted" style={{ fontSize: 'var(--fs-s)' }}>{s.clase === 'item' ? `${LoopaFicha.normalizarItem(s.item).dias} d de producción` : s.clase === 'puntos' ? describirVigencia(LoopaPuntos.normalizarPaquete(s.puntos)) : s.ficha ? LoopaFicha.describirDuracion(LoopaFicha.normalizarFicha(s.ficha).duracion) : '—'}</td>
                       <td><FichaEstado servicio={s} compacto /></td>
-                      <td className="num">{s.item && s.item.soloPaquete === true ? '—' : L(s.precio)}</td>
+                      <td className="num" title={pideConPuntos && pts > 0 ? `${fmtPts(pts)} × ${L(LoopaPuntos.VALOR)}, a precio de lista` : undefined}>{base == null ? '—' : `${aprox ? '≈ ' : ''}${L(base)}`}</td>
                       <td className="num dim">{num(s.costo) > 0 ? L(s.costo) : '—'}</td>
-                      <td className="num" style={{ color: margen == null ? 'var(--dim)' : margen >= 50 ? 'var(--ok)' : margen >= 25 ? 'var(--warn)' : 'var(--danger)' }}>{margen == null ? '—' : `${margen.toFixed(0)}%`}</td>
+                      <td className="num" title={pideConPuntos && refPunto && margen != null ? `Con el punto más barato que se vende: ${refPunto.s.nombre}, ${window.__CUR || 'L'} ${refPunto.valor.toLocaleString('es-HN', { maximumFractionDigits: 2 })} por punto` : undefined} style={{ color: margen == null ? 'var(--dim)' : margen >= 50 ? 'var(--ok)' : margen >= 25 ? 'var(--warn)' : 'var(--danger)' }}>{margen == null ? '—' : `${margen.toFixed(0)}%`}</td>
                       <td className="num">{st.q || 0}</td>
                       <td className="num" style={{ fontWeight: 500 }}>{st.ingresos ? L(st.ingresos) : '—'}</td>
                       <td className="mono muted" style={{ fontSize: 'var(--fs-s)' }}>{st.ultima ? fmtFecha(st.ultima) : '—'}</td>
                       <td onClick={e => e.stopPropagation()} style={{ whiteSpace: 'nowrap' }}>
-                        {s.activo !== false && !(s.item && s.item.soloPaquete === true) && <button className="btn sm ghost" onClick={() => onVender(s)} title="Nueva venta con este servicio"><Icon name="plus" size={11} /> Vender</button>}
+                        {s.activo !== false && s.clase === 'puntos' && <button className="btn sm ghost" onClick={() => onVender(s)} title="Nueva venta con este servicio"><Icon name="plus" size={11} /> Vender</button>}
                       </td>
                     </tr>
                   );
@@ -1637,7 +1708,13 @@ function Servicios({ servicios, clientes, stats, config, onSave, onDelete, onVen
           onSave={(s) => { onSave(s); setEditing(null); }}
           onRemove={editing.id ? () => remove(editing) : null} />
       )}
-      {editing && editing.clase !== 'item' && (
+      {editing && editing.clase === 'puntos' && (
+        <PuntosForm servicio={editing} servicios={servicios}
+          onClose={() => setEditing(null)}
+          onSave={(s) => { onSave(s); setEditing(null); }}
+          onRemove={editing.id ? () => remove(editing) : null} />
+      )}
+      {editing && editing.clase !== 'item' && editing.clase !== 'puntos' && (
         <ServicioForm servicio={editing} servicios={servicios} clientes={clientes} categorias={config.categorias} stats={stats} tiposTarjeta={tiposTarjeta} ventas={ventas}
           onClose={() => setEditing(null)}
           onSave={(s, opts) => { onSave(s, opts); setEditing(null); }}
@@ -1660,18 +1737,22 @@ function ServicioForm({ servicio, servicios, clientes, categorias, stats, onClos
     descripcion: servicio.descripcion || '', activo: servicio.activo !== false,
     modelo: modeloServicio(servicio), recomendado: servicio.recomendado === true, interno: servicio.interno === true, clienteIdEspecial: servicio.clienteIdEspecial || '',
     ficha: servicio.ficha ? LoopaFicha.normalizarFicha(servicio.ficha) : fichaVacia(),
+    // Combo (ADR-0005): con puntos (los planes) o en lempiras (acuerdos especiales).
+    // Sistema de puntos (ADR-0005): todo combo se pide con puntos.
+    ...(esPaquete ? { cobro: 'puntos' } : {}),
   }));
   const set = (k) => (e) => setD(x => ({ ...x, [k]: e.target.value }));
   const setFicha = (patch) => setD(x => ({ ...x, ficha: { ...x.ficha, ...patch } }));
+  const conPuntos = esPaquete && d.cobro === 'puntos';
   const dup = servicios.find(s => s.id !== servicio.id && norm(s.nombre) === norm(d.nombre));
   const st = stats[servicio.id] || {};
   const ofertaValida = !!d.nombre.trim() && !dup;
   const alcanceValido = d.modelo !== 'especial' || !!d.clienteIdEspecial;
   const fichaLimpia = esPaquete ? LoopaFicha.resolverPaquete(d.ficha, itemsPorId).ficha : LoopaFicha.normalizarFicha(d.ficha);
-  const borrador = { nombre: d.nombre, precio: num(d.precio), interno: d.interno === true, ficha: { ...fichaLimpia, entregables: fichaLimpia.entregables.filter(e => !esPaquete || e.itemId) } };
+  const borrador = { nombre: d.nombre, precio: num(d.precio), interno: d.interno === true, ...(esPaquete ? { clase: 'paquete', cobro: d.cobro } : {}), ficha: { ...fichaLimpia, entregables: fichaLimpia.entregables.filter(e => !esPaquete || e.itemId) } };
   // El paquete no tiene paso «Proceso»: cada ítem trae el suyo.
   const steps = (esPaquete
-    ? [{ n: '01', t: 'Paquete', p: 1 }, { n: '02', t: 'Qué incluye', p: 2 }, { n: '03', t: 'Utilidad', p: 4 }]
+    ? [{ n: '01', t: 'Combo', p: 1 }, { n: '02', t: 'Qué incluye', p: 2 }, { n: '03', t: 'Utilidad', p: 4 }]
     : [{ n: '01', t: 'Producto', p: 1 }, { n: '02', t: 'Qué incluye', p: 2 }, { n: '03', t: 'Proceso', p: 3 }, { n: '04', t: 'Utilidad', p: 4 }]);
   const iPaso = steps.findIndex(s => s.p === paso);
   const irA = (delta) => setPaso(steps[Math.max(0, Math.min(steps.length - 1, iPaso + delta))].p);
@@ -1703,7 +1784,7 @@ function ServicioForm({ servicio, servicios, clientes, categorias, stats, onClos
   // Un ejemplo de inicio para la vista previa: el próximo lunes.
   const inicioEjemplo = (() => { const t = today(); const w = LoopaFicha.diaSemana(t); return LoopaFicha.sumarDias(t, w === 1 ? 0 : 8 - w); })();
   return (
-    <Modal kicker={isNew ? (esPaquete ? 'Catálogo · nuevo paquete' : 'Catálogo · nuevo producto') : `Catálogo · ${servicio.id}`} title={isNew ? (esPaquete ? 'Nuevo paquete' : 'Nuevo producto') : servicio.nombre} onClose={onClose} width={860}
+    <Modal kicker={isNew ? (esPaquete ? 'Catálogo · nuevo combo' : 'Catálogo · nuevo producto') : `Catálogo · ${servicio.id}`} title={isNew ? (esPaquete ? 'Nuevo combo' : 'Nuevo producto') : servicio.nombre} onClose={onClose} width={860}
       footer={costosEnCurso ? (() => {
         const { s, afectadas } = costosEnCurso;
         const nums = afectadas.map(a => '#' + a.venta.n).join(', ');
@@ -1724,16 +1805,19 @@ function ServicioForm({ servicio, servicios, clientes, categorias, stats, onClos
         <button className="btn sm ghost" onClick={onClose}>Cancelar</button>
         {iPaso > 0 && <button className="btn sm ghost" onClick={() => irA(-1)}><Icon name="arrow-l" size={12} /> Volver</button>}
         {iPaso < steps.length - 1 && <button className="btn sm ghost" disabled={!ofertaValida || !alcanceValido} onClick={() => irA(1)}>Continuar <Icon name="arrow-r" size={12} /></button>}
-        <button className="btn sm primary" onClick={save} disabled={!ofertaValida || !alcanceValido}>{isNew ? (esPaquete ? 'Crear paquete' : 'Crear producto') : 'Guardar cambios'}</button>
+        <button className="btn sm primary" onClick={save} disabled={!ofertaValida || !alcanceValido}>{isNew ? (esPaquete ? 'Crear combo' : 'Crear producto') : 'Guardar cambios'}</button>
       </>}>
       <div className="service-form-lead">
         <div>
           <div className="service-badges">
             <span className={`service-model ${d.modelo}`}>{MODELOS_SERVICIO.find(m => m.id === d.modelo)?.label}</span>
+            {conPuntos && <span className="service-model pts">{fmtPts(LoopaFicha.puntos(borrador.ficha))}</span>}
             {d.recomendado && <span className="service-recommended">Recomendado</span>}
             <FichaEstado servicio={borrador} />
           </div>
-          <div className="service-form-copy">Definilo una vez: qué incluye, cuándo cae cada entrega, el proceso y la utilidad. Sólo los productos completos se pueden vender, y cada venta pasa sola a Producción y al calendario.</div>
+          <div className="service-form-copy">{esPaquete
+            ? `Armalo una vez con ítems del catálogo: cuántos trae, cuándo cae cada uno y en cuánto tiempo. ${conPuntos ? 'El cliente lo pide con sus puntos, y sus puntos salen de los de cada ítem.' : 'Se vende en lempiras en Nueva venta, como un acuerdo cerrado.'}`
+            : 'Definilo una vez: qué incluye, cuándo cae cada entrega, el proceso y la utilidad. Sólo los productos completos se pueden vender, y cada venta pasa sola a Producción y al calendario.'}</div>
         </div>
         {!isNew && <span className={`service-availability ${d.activo ? 'active' : 'archived'}`}>{d.activo ? 'Disponible' : 'Archivado'}</span>}
       </div>
@@ -1756,20 +1840,28 @@ function ServicioForm({ servicio, servicios, clientes, categorias, stats, onClos
       </div>
       {paso === 1 && (
         <div className="service-form-stage">
-          <div className="service-stage-head"><span>01</span><div><b>{esPaquete ? 'El paquete' : 'El producto'}</b><small>Cómo se llama, cuánto cuesta y cuánto dura el paquete.</small></div></div>
+          <div className="service-stage-head"><span>01</span><div><b>{esPaquete ? 'El combo' : 'El producto'}</b><small>{esPaquete ? 'Cómo se llama y cuánto dura el combo.' : 'Cómo se llama, cuánto cuesta y cuánto dura el paquete.'}</small></div></div>
           <div className="grid-2">
             <div className="field" style={{ gridColumn: '1 / -1' }}>
               <label>Nombre <span className="req">*</span> {dup && <span style={{ color: 'var(--danger)' }}>· ya existe un producto con ese nombre</span>}</label>
               <input className="input" autoFocus value={d.nombre} onChange={set('nombre')} placeholder="Ej. Plan Impulso · redes mensual" />
             </div>
-            <div className="field">
-              <label>Precio <span className="req">*</span></label>
-              <input className="input mono" inputMode="decimal" value={d.precio} onChange={set('precio')} placeholder="0" />
-            </div>
+            {conPuntos ? (
+              <div className="field">
+                <label>Puntos</label>
+                <div className="input mono" style={{ display: 'flex', alignItems: 'center' }}>{fmtPts(LoopaFicha.puntos(borrador.ficha))}</div>
+                <div className="field-help">Salen de los puntos de cada ítem en «Qué incluye».</div>
+              </div>
+            ) : (
+              <div className="field">
+                <label>Precio <span className="req">*</span></label>
+                <input className="input mono" inputMode="decimal" value={d.precio} onChange={set('precio')} placeholder="0" />
+              </div>
+            )}
             <div className="field">
               <label>Duración del paquete</label>
               <FichaDuracion duracion={d.ficha.duracion} onChange={duracion => setFicha({ duracion })} />
-              <div className="field-help">Al vender elegís el inicio; el fin se calcula solo ({LoopaFicha.describirDuracion(fichaLimpia.duracion)} después).</div>
+              <div className="field-help">{esPaquete ? 'Empieza el día que se pide con puntos' : 'Al vender elegís el inicio'}; el fin se calcula solo ({LoopaFicha.describirDuracion(fichaLimpia.duracion)} después).</div>
             </div>
             <div className="field">
               <label>Modelo comercial</label>
@@ -1793,14 +1885,15 @@ function ServicioForm({ servicio, servicios, clientes, categorias, stats, onClos
                 </div>
               </div>
             )}
-            <div className="field">
+            {/* Un combo no se vende con dinero (ADR-0005): no tiene «uso interno a L 0». */}
+            {!esPaquete && <div className="field">
               <label>Uso</label>
               <div className="segmented" style={{ alignSelf: 'flex-start' }}>
                 <button className={d.interno ? '' : 'on'} onClick={() => setD(x => ({ ...x, interno: false }))}>Para clientes</button>
                 <button className={d.interno ? 'on' : ''} onClick={() => setD(x => ({ ...x, interno: true }))}>Interno · sin costo</button>
               </div>
               {d.interno && <div className="hint">Para tu propia empresa: se puede vender a L 0.</div>}
-            </div>
+            </div>}
             {d.modelo === 'especial' && (
               <div className="field" style={{ gridColumn: '1 / -1' }}>
                 <label>Cliente del acuerdo <span className="req">*</span></label>
@@ -1850,10 +1943,10 @@ function ServicioForm({ servicio, servicios, clientes, categorias, stats, onClos
         <div className="service-form-stage">
           <div className="service-stage-head"><span>{esPaquete ? '03' : '04'}</span><div><b>Utilidad</b><small>Lo que te cuesta cada entrega ya está en «Qué incluye». Sumá acá lo que es del paquete completo.</small></div></div>
           <FichaCostosExtra costosExtra={d.ficha.costosExtra} onChange={costosExtra => setFicha({ costosExtra })} />
-          <FichaUtilidad ficha={esPaquete ? borrador.ficha : d.ficha} precio={num(d.precio)} />
+          {conPuntos ? <FichaPuntosCombo ficha={borrador.ficha} servicios={servicios} /> : <FichaUtilidad ficha={esPaquete ? borrador.ficha : d.ficha} precio={num(d.precio)} />}
           {!isNew && (
             <div className="field" style={{ marginTop: 18 }}>
-              <label>Disponibilidad en Nueva venta</label>
+              <label>{conPuntos ? 'Disponible para pedir con puntos' : 'Disponibilidad en Nueva venta'}</label>
               <div className="segmented" style={{ alignSelf: 'flex-start' }}>
                 <button className={d.activo ? 'on' : ''} onClick={() => setD(x => ({ ...x, activo: true }))}>Disponible</button>
                 <button className={!d.activo ? 'on' : ''} onClick={() => setD(x => ({ ...x, activo: false }))}>Archivado</button>
@@ -2049,7 +2142,7 @@ function ClienteModal({ cliente, ventas, config, clientes, onClose, onSave, onDe
                       <td style={{ fontSize: 'var(--fs-s)' }}>{v.items.map(i => i.nombre).join(', ')}</td>
                       <td className="num">{L(v.total)}</td>
                       <td><PagoBadge v={v} /></td>
-                      <td><EstadoBadge s={v.estado} /></td>
+                      <td>{esActiva(v) ? null : <span className="venta-anulada" style={{ marginLeft: 0 }}>Anulada</span>}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -2761,7 +2854,6 @@ function AlertBell({ ventas, onOpen }) {
   const ref = useRef(null);
   const alerts = useMemo(() => {
     const a = [];
-    ventas.filter(entregaVencida).forEach(v => a.push({ key: `ent|${v.n}|${v.entrega}`, n: claveVenta(v), tipo: 'entrega', label: `#${v.n} · ${v.cliente}`, right: `vence ${fmtFecha(v.entrega)}` }));
     ventas.filter(v => esActiva(v) && ventaSaldo(v) > 0).sort((x, y) => x.fecha.localeCompare(y.fecha)).forEach(v => a.push({ key: `sal|${v.n}|${ventaSaldo(v)}`, n: claveVenta(v), tipo: 'cobro', label: `#${v.n} · ${v.cliente}`, right: L(ventaSaldo(v)) }));
     return a;
   }, [ventas]);
@@ -2774,7 +2866,7 @@ function AlertBell({ ventas, onOpen }) {
     return () => document.removeEventListener('mousedown', h);
   }, [open]);
   const unread = alerts.filter(a => !read.includes(a.key)).length;
-  const groups = [['entrega', '⚠ ENTREGAS VENCIDAS'], ['cobro', '○ POR COBRAR']];
+  const groups = [['cobro', 'Por cobrar']];
   return (
     <div ref={ref} style={{ position: 'relative' }}>
       <button className={`bell-btn${unread ? ' has-alerts' : ''}`} onClick={() => setOpen(o => !o)} title={unread ? `${unread} avisos sin leer` : 'Sin avisos nuevos'}>
@@ -2908,7 +3000,10 @@ class MuroProduccion extends React.Component {
 // Producción: se monta la primera vez que se abre y queda viva (ir a Ventas y
 // volver no la recarga). Usa la sesión de LOOPA.
 function EstudioIntegrado({ seccion, filtro, barra, comercial }) {
-  const [ultima, setUltima] = useState(seccion);
+  // Producción queda montada aunque se entre por una pantalla comercial: arma
+  // el portal de los clientes con sus tareas, tiene la campanita y abre la
+  // ficha de un cliente desde una venta.
+  const [ultima, setUltima] = useState(seccion || 'projects');
   useEffect(() => { if (seccion) setUltima(seccion); }, [seccion]);
   if (!ultima) return null;
   return (
@@ -3177,10 +3272,9 @@ function App({ onLogout, usuarioFusion = null }) {
     // Cobrado = plata que entró en el período (por fecha del cobro), esté el trabajo en proceso o entregado
     const cobrado = ventas.filter(esActiva).reduce((a, v) => a + (v.abonos || []).filter(x => inRange(x.fecha, r)).reduce((s, x) => s + num(x.monto), 0), 0);
     const porCobrar = ventas.reduce((a, v) => a + ventaSaldo(v), 0);
-    const enCurso = ventas.filter(v => ['pendiente', 'en-proceso', 'revision'].includes(v.estado)).length;
     const label = tickerPeriod === 'todo' ? 'Acumulado' : tickerPeriod === 'año' ? String(now.getFullYear())
       : mayus1(now.toLocaleDateString('es-HN', { month: 'short', year: '2-digit' }).replace('.', ''));
-    return { venta, cobrado, ganancia, porCobrar, enCurso, label };
+    return { venta, cobrado, ganancia, porCobrar, label };
   }, [ventas, gastos, config, tickerPeriod]);
 
   // ── Fusión: recarga, confirmaciones, reintentos ──
@@ -3352,12 +3446,14 @@ function App({ onLogout, usuarioFusion = null }) {
       ...(d.ficha ? { ficha: d.ficha } : {}),
       ...(d.clase ? { clase: d.clase } : {}),
       ...(d.item ? { item: d.item } : {}),
+      ...(d.puntos ? { puntos: d.puntos } : {}),
+      ...(d.clase === 'paquete' && d.cobro ? { cobro: d.cobro } : {}),
     };
     // Con la fusión se guarda en el catálogo ANTES que la venta que lo usa (la cola va en orden).
     if (DATOS_FUSION && !encolar(`Servicio «${s.nombre}»`, [LoopaFusion.operacionServicio(s)])) return null;
     setServicios(prev => [...prev, s]);
     addCategoria(s.categoria);
-    showToast(`✓ Tipo «${s.nombre}» guardado`);
+    showToast(`✓ «${s.nombre}» guardado`);
     return s;
   };
   const handleUpdateServicio = (id, patch) => {
@@ -3398,11 +3494,17 @@ function App({ onLogout, usuarioFusion = null }) {
   const [resultadosDe, setResultadosDe] = useState('');
   const abrirResultados = (id) => { setResultadosDe(id || ''); setRoute('resultados'); };
   const clientePrefill = (c) => ({ id: c.id, nombre: c.nombre || '', empresa: c.empresa || '', telefono: c.telefono || '', email: c.email || '', canal: c.canal || config.canales[0] });
+  // «Vender otro plan»: una venta nueva para el mismo cliente. El plan se
+  // elige de nuevo (los de antes pueden haber cambiado o ser del sistema
+  // anterior, que ya no se vende).
   const handleDuplicate = (v) => {
     const c = clientes.find(x => x.id === v.clienteId) || { id: v.clienteId, nombre: v.cliente, empresa: v.empresa, telefono: v.telefono, email: v.email, canal: v.canal };
-    // Usa el precio actual del tipo si existe (por si subió); si no, el de la venta original
-    const items = v.items.map(i => { const s = servicios.find(x => x.id === i.tipoId); return { ...i, precio: String(i.precio), costo: String(s ? s.costo : i.costo) }; });
-    goNueva({ cliente: clientePrefill(c), items, pay: v.pay });
+    goNueva({ cliente: clientePrefill(c), pay: v.pay });
+  };
+  // La ficha del cliente (Clientes) abierta en ese cliente.
+  const abrirFichaCliente = (id) => {
+    setRoute('clientes');
+    if (id && window.loopaAbrirFicha) window.loopaAbrirFicha(id);
   };
   // Producción con los datos del tablero: sólo con Firebase (emulador) y sesión.
   const conexionProduccion = useMemo(() => (FUSION_FB && usuarioFusion ? { db: FUSION_FB.db, uid: usuarioFusion } : null), [usuarioFusion]);
@@ -3418,48 +3520,90 @@ function App({ onLogout, usuarioFusion = null }) {
     showToast('✓ Respaldo restaurado');
   };
 
-  // Producción integrada: sus secciones son del menú de LOOPA.
+  // Rango y permisos de quien entró (datos/permisos.js, Sistema › Usuarios).
+  // Lo comercial además necesita acceso a ventas (soloProduccion = sin él).
+  const permisos = LoopaPermisos.usePermisos();
+  const puede = permisos.puede;
+  const comercial = (id) => !soloProduccion && puede(id);
+  // El perfil propio, en vivo: si el Dueño le cambia el rango, el menú cambia
+  // sin recargar. Sin la nube (modo local de una sola persona) se puede todo.
+  useEffect(() => {
+    if (!FUSION_FB || !usuarioFusion) { LoopaPermisos.fijar({ platformAdmin: true }); return undefined; }
+    const off = FUSION_FB.db.collection('frame_users').doc(usuarioFusion).onSnapshot(
+      d => LoopaPermisos.fijar(d.exists ? d.data() : null),
+      e => { console.error('Perfil:', e); LoopaPermisos.fijar(null); });
+    return () => { off(); LoopaPermisos.limpiar(); };
+  }, [usuarioFusion]);
+  // Configuración de Producción (campos visibles, rutina, aprobaciones): la
+  // ve quien configura el tablero. La comercial, quien tiene ese permiso.
+  const configProduccion = PROD_ON === 'estudio' && (puede('configTablero') || permisos.esDueno);
+  const configComercial = comercial('configComercial');
+  // Pedidos con puntos del portal (ADR-0005): los agenda el Dueño o un rango
+  // con «Gastar puntos». El número del menú son los que esperan.
+  const puedePedidos = !!FUSION_FB && PROD_ON === 'estudio' && (permisos.esDueno || puede('puntos'));
+  const [pedidosPendientes, setPedidosPendientes] = useState(0);
+  useEffect(() => {
+    if (!puedePedidos || !window.db) { setPedidosPendientes(0); return undefined; }
+    return window.db.collection('loopa_point_orders').where('estado', '==', 'enviado')
+      .onSnapshot(q => setPedidosPendientes(q.size), () => setPedidosPendientes(0));
+  }, [puedePedidos]);
+  // La campanita de Producción abre la bandeja con un aviso de pedido.
+  useEffect(() => { window.loopaIrA = (ruta) => setRoute(ruta); return () => { delete window.loopaIrA; }; }, []);
+
+  // Producción integrada: sus secciones son del menú de LOOPA. La papelera,
+  // sólo para quien puede borrar (y restaurar) tarjetas.
   const modProduccion = PROD_ON === 'estudio' ? [
     { id: 'produccion', label: 'Tablero',    icon: 'board' },
+    ...(puedePedidos ? [{ id: 'pedidos', label: 'Pedidos', icon: 'inbox', badge: pedidosPendientes }] : []),
     { id: 'mis-tareas', label: 'Mis tareas', icon: 'check' },
     { id: 'equipo',     label: 'Equipo',     icon: 'users' },
-    { id: 'papelera',   label: 'Papelera',   icon: 'trash' },
+    ...(puede('borrarTareas') ? [{ id: 'papelera', label: 'Papelera', icon: 'trash' }] : []),
   ] : PROD_ON ? [{ id: 'produccion', label: 'Producción', icon: 'calendar' }] : [];
-  const modules = soloProduccion ? [
-    ...modProduccion,
-    { id: 'clientes', label: 'Clientes',      icon: 'user' },
-    { id: 'metricas', label: 'Métricas',      icon: 'chart' },
-    { id: 'config',   label: 'Configuración', icon: 'settings' },
-  ] : [
+  const modules = [
     // Producción primero: es lo que más se mira en el día.
     ...modProduccion,
-    { id: 'nueva',     label: 'Nueva venta',   icon: 'plus' },
-    { id: 'ventas',    label: 'Ventas',        icon: 'list' },
-    { id: 'servicios', label: 'Servicios',     icon: 'tag' },
-    { id: 'clientes',  label: 'Clientes',      icon: 'user' },
-    { id: 'resultados', label: 'Resultados',   icon: 'trend' },
-    { id: 'metricas',  label: 'Métricas',      icon: 'chart' },
-    { id: 'gastos',    label: 'Gastos',        icon: 'money' },
-    { id: 'config',    label: 'Configuración', icon: 'settings' },
+    ...(comercial('ventas') ? [
+      { id: 'nueva',  label: 'Nueva venta', icon: 'plus' },
+      { id: 'ventas', label: 'Ventas',      icon: 'list' },
+    ] : []),
+    ...(comercial('productos') ? [{ id: 'servicios', label: 'Servicios', icon: 'tag' }] : []),
+    { id: 'clientes', label: 'Clientes', icon: 'user' },
+    ...(comercial('resultados') ? [{ id: 'resultados', label: 'Resultados', icon: 'trend' }] : []),
+    // Métricas: la parte de Producción (avance y carga, sin montos) es de todos.
+    ...(PROD_ON === 'estudio' || comercial('metricas') ? [{ id: 'metricas', label: 'Métricas', icon: 'chart' }] : []),
+    ...(comercial('gastos') ? [{ id: 'gastos', label: 'Gastos', icon: 'money' }] : []),
+    ...(configProduccion || configComercial ? [{ id: 'config', label: 'Configuración', icon: 'settings' }] : []),
+    ...(permisos.esDueno && FUSION_FB ? [{ id: 'usuarios', label: 'Usuarios', icon: 'shield' }] : []),
   ];
   // Resultados tiene su lugar en el menú (Comercial) y también se abre desde la ficha del cliente.
   const rutaMenu = route;
-  const current = modules.find(m => m.id === route) || (route === 'resultados' ? { id: 'resultados', label: 'Resultados' } : modules[0]);
+  const current = modules.find(m => m.id === route) || modules[0];
+  // Una pantalla que el rango no tiene (ruta guardada, ?ruta=, un rango que
+  // cambió mientras estaba abierta) vuelve al principio. Sólo con el perfil
+  // ya leído: antes, todo lo comercial parece prohibido.
+  const rutaPermitida = modules.some(m => m.id === route);
+  useEffect(() => {
+    if (ready && permisos.listo && !rutaPermitida && modules[0]) setRoute(modules[0].id);
+  }, [ready, permisos.listo, rutaPermitida, route]);
   // Qué sección de Producción se ve ahora (null: ninguna).
   const seccionEstudio = PROD_ON !== 'estudio' ? null
-    : RUTAS_ESTUDIO[route] || SECCION_ESTUDIO[route] || (route === 'clientes' ? 'clients' : null);
+    : RUTAS_ESTUDIO[route] || (route === 'config' && !configProduccion ? null : SECCION_ESTUDIO[route]) || (route === 'clientes' ? 'clients' : null);
   // Métricas y Configuración: una sola página, lo comercial arriba y la
-  // sección de Producción abajo. Quien sólo produce ve sólo esa sección.
-  const juntas = !!seccionEstudio && !soloProduccion && !!SECCIONES_JUNTAS[route];
+  // sección de Producción abajo. Quien no tiene la parte comercial ve sólo
+  // la de Producción.
+  const comercialEn = { metricas: comercial('metricas'), config: configComercial };
+  const juntas = !!seccionEstudio && !!SECCIONES_JUNTAS[route] && !!comercialEn[route];
   const filtroEstudio = route === 'mis-tareas' ? 'mine' : filtroTablero;
   // La parte comercial de la ficha única (Clientes): sólo para quien vende.
+  // Lo comercial de la ficha (ventas, saldo, nueva venta) sólo con el permiso «Ventas».
+  const veVentasEnFicha = comercial('ventas');
   const comercialClientes = useMemo(() => {
-    if (PROD_ON !== 'estudio' || soloProduccion) return null;
+    if (PROD_ON !== 'estudio' || !veVentasEnFicha) return null;
     const porCliente = {};
     ventas.forEach(v => {
       if (!v.clienteId) return;
       const r = porCliente[v.clienteId] || (porCliente[v.clienteId] = { ventas: 0, total: 0, saldo: 0, ultima: '', historial: [] });
-      r.historial.push({ clave: claveVenta(v), n: v.n, fecha: v.fecha || '', servicios: (v.items || []).map(i => i.nombre).join(', '), total: num(v.total), saldo: ventaSaldo(v), activa: esActiva(v), estado: ESTADO_LABELS[v.estado] || v.estado });
+      r.historial.push({ clave: claveVenta(v), n: v.n, fecha: v.fecha || '', servicios: (v.items || []).map(i => i.nombre).join(', ') + (puntosDeVenta(v) ? ` · ${fmtPts(puntosDeVenta(v))}` : ''), total: num(v.total), saldo: ventaSaldo(v), activa: esActiva(v), estado: esActiva(v) ? PAGO_LABELS[pagoEstado(v)] : 'Anulada' });
       if (!esActiva(v)) return;
       r.ventas += 1; r.total += num(v.total); r.saldo += ventaSaldo(v);
       if (v.fecha > r.ultima) r.ultima = v.fecha;
@@ -3490,7 +3634,7 @@ function App({ onLogout, usuarioFusion = null }) {
         handleSaveCliente({ ...base, ...patch });
       },
     };
-  }, [ventas, clientes, config, soloProduccion, servicios]);
+  }, [ventas, clientes, config, veVentasEnFicha, servicios]);
   // Una ficha creada en Producción tiene que poder elegirse al vender: al ir a
   // Nueva venta se releen clientes y servicios.
   useEffect(() => {
@@ -3586,6 +3730,7 @@ function App({ onLogout, usuarioFusion = null }) {
             <button key={m.id} className={`nav-item ${rutaMenu === m.id ? 'active' : ''}`} onClick={() => m.id === 'nueva' && route === 'nueva' ? goNueva(null) : setRoute(m.id)} title={m.label}>
               <Icon name={m.icon} size={15} />
               <span>{m.label}</span>
+              {m.badge > 0 && <span className="nav-badge tnum" aria-label={`${m.badge} por atender`}>{m.badge}</span>}
               <span className="nav-mobile-label">{m.label.split(' ')[0]}</span>
             </button>
           ))}
@@ -3609,7 +3754,8 @@ function App({ onLogout, usuarioFusion = null }) {
           <span className="item">Cobrado <span className="v" style={{ color: ticker.cobrado > 0 ? 'var(--ok)' : 'var(--muted)' }}>{L(ticker.cobrado)}</span></span>
           <span className="item">Ganancia <span className="v" style={{ color: ticker.ganancia >= 0 ? 'var(--ok)' : 'var(--danger)' }}>{L(ticker.ganancia)}</span></span>
           <span className="item">Por cobrar <span className="v" style={{ color: ticker.porCobrar > 0 ? 'var(--warn)' : 'var(--muted)' }}>{L(ticker.porCobrar)}</span></span>
-          <span className="item">En curso <span className="v">{ticker.enCurso}</span></span>
+          {/* Lo que espera al equipo: pedidos del portal por agendar (el trabajo ya no se sigue en la venta). */}
+          {puedePedidos && <button className="item ticker-link" onClick={() => setRoute('pedidos')} title="Pedidos del portal que esperan agenda">Pedidos por agendar <span className="v" style={{ color: pedidosPendientes > 0 ? 'var(--warn)' : 'var(--muted)' }}>{pedidosPendientes}</span></button>}
         </div>}
 
         <div className="topbar">
@@ -3656,17 +3802,17 @@ function App({ onLogout, usuarioFusion = null }) {
           )}
           {/* Producción: tablero, tareas, clientes/portal, equipo, análisis, papelera. */}
           {PROD_ON === 'estudio' && <EstudioIntegrado seccion={seccionEstudio} filtro={filtroEstudio} barra={barraEstudio} comercial={comercialClientes} />}
-          {route === 'nueva' && (
+          {route === 'nueva' && comercial('ventas') && (
             <NuevaVenta key={ventaKey} nextN={nextN} clientes={clientes} servicios={servicios} ventas={ventas} stats={stats} config={config}
               onCreate={handleCreate} onCreateServicio={handleCreateServicio} onUpdateServicio={handleUpdateServicio}
               prefill={prefill} onPrefillConsumed={() => setPrefill(null)} onReset={() => goNueva(null)} onOpenVenta={openVenta}
-              onIrProductos={() => setRoute('servicios')} />
+              onIrProductos={() => setRoute('servicios')} onAbrirCliente={PROD_ON === 'estudio' ? abrirFichaCliente : null} />
           )}
-          {route === 'ventas' && (
+          {route === 'ventas' && comercial('ventas') && (
             <Ventas ventas={ventas} config={config} onUpdate={handleUpdate} onDelete={handleDelete} onAbono={handleAbono}
-              onDuplicate={handleDuplicate} focusN={focusN} onFocusConsumed={() => setFocusN(null)} />
+              onDuplicate={handleDuplicate} focusN={focusN} onFocusConsumed={() => setFocusN(null)} onAbrirCliente={PROD_ON === 'estudio' ? abrirFichaCliente : null} />
           )}
-          {route === 'servicios' && (
+          {route === 'servicios' && comercial('productos') && (
             <Servicios servicios={servicios} clientes={clientes} stats={stats} config={config} onSave={handleSaveServicio} tiposTarjeta={tiposTarjeta} ventas={ventas}
               onDelete={(id) => {
                 if (!DATOS_FUSION) { setServicios(prev => prev.filter(s => s.id !== id)); return; }
@@ -3690,13 +3836,15 @@ function App({ onLogout, usuarioFusion = null }) {
               onNuevaVenta={(c) => goNueva({ cliente: clientePrefill(c) })} onOpenVenta={openVenta} onResultados={(c) => abrirResultados(c.id)} />
           )}
           {route === 'produccion' && PROD_ON && PROD_ON !== 'estudio' && <ProduccionModulo modo={PROD_FLAG} onAbrirVenta={openVenta} conexion={conexionProduccion} />}
-          {route === 'metricas' && (!seccionEstudio || juntas) && <Metricas ventas={ventas} gastos={gastos} config={config} />}
-          {route === 'gastos' && <Gastos gastos={gastos} setGastos={setGastos} config={config} setConfig={setConfig} />}
-          {route === 'resultados' && <ResultadosRedes clientes={clientes} clienteInicial={resultadosDe} onVolver={() => setRoute('clientes')} />}
-          {route === 'config' && (!seccionEstudio || juntas) && (
+          {route === 'metricas' && comercial('metricas') && (!seccionEstudio || juntas) && <Metricas ventas={ventas} gastos={gastos} config={config} />}
+          {route === 'gastos' && comercial('gastos') && <Gastos gastos={gastos} setGastos={setGastos} config={config} setConfig={setConfig} />}
+          {route === 'resultados' && comercial('resultados') && <ResultadosRedes clientes={clientes} clienteInicial={resultadosDe} onVolver={() => setRoute('clientes')} />}
+          {route === 'config' && configComercial && (!seccionEstudio || juntas) && (
             <Configuracion config={config} setConfig={setConfig} showToast={showToast} onImport={handleImport}
               allData={{ ventas, clientes, servicios, config, gastos }} />
           )}
+          {route === 'usuarios' && permisos.esDueno && FUSION_FB && <Usuarios uid={usuarioFusion} showToast={showToast} />}
+          {route === 'pedidos' && puedePedidos && <Pedidos showToast={showToast} clientes={clientes} />}
         </div>
       </div>
 

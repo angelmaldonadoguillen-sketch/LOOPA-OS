@@ -68,6 +68,9 @@ b, strong { font-weight: 500; }
 .service-model.proyecto { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
 .service-model.especial, .service-special-client { color: var(--accent); border-color: rgba(var(--accent-rgb), .45); }
 .service-recommended { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 500; }
+/* Sistema de puntos (ADR-0005): el paquete de puntos y lo que vale cada producto. */
+.service-model.puntos, .service-model.pts { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, transparent); }
+.service-model.pts { font-variant-numeric: tabular-nums; }
 .service-model-cell { min-width: 190px; max-width: 240px; }
 .segmented button:disabled { opacity: .35; cursor: not-allowed; }
 .tag-edit { display: inline-flex; align-items: center; gap: 4px; padding: 4px 6px 4px 12px; border: 1px solid var(--line-2); border-radius: 999px; font-size: var(--fs-s); }
@@ -138,7 +141,7 @@ b, strong { font-weight: 500; }
 .service-stage-head small { display: block; margin-top: 3px; color: var(--muted); font-size: var(--fs-s); line-height: 1.45; }
 .field-help { margin-top: 7px; color: var(--dim); font-size: var(--fs-s); line-height: 1.5; }
 .service-scope { min-height: 190px; line-height: 1.6; resize: vertical; }
-.service-finance-preview { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1px; margin-top: 18px; overflow: hidden; border: 1px solid var(--line); border-radius: 14px; background: var(--line); }
+.service-finance-preview { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 1px; margin-top: 18px; overflow: hidden; border: 1px solid var(--line); border-radius: 14px; background: var(--line); }
 .service-finance-preview > div { padding: 14px 16px; background: var(--surface); }
 .service-finance-preview span { display: block; margin-bottom: 6px; color: var(--dim); font-family: var(--font-mono); font-size: var(--fs-s); letter-spacing: .1em; text-transform: uppercase; }
 .service-finance-preview b { font-family: var(--font-mono); font-size: var(--fs-m); font-weight: 500; }
@@ -297,3 +300,7 @@ b, strong { font-weight: 500; }
 /* Nueva venta: cliente nuevo que ya existe con ese nombre o empresa */
 .cliente-repetido { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: -6px 0 16px; font-size: var(--fs-s, 12px); line-height: 1.5; color: var(--dim); padding: 10px 12px; border-radius: 8px; background: rgba(var(--accent-rgb), .07); border: 1px solid var(--line); }
 .cliente-repetido > span { flex: 1 1 260px; }
+
+/* Usuarios: permisos nuevos que todavía no llegaron a cada perfil. */
+.usr-aviso { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; padding: 12px 14px; border-radius: 12px; background: color-mix(in srgb, var(--warn) 12%, transparent); font-size: var(--fs-m); }
+.usr-aviso span { flex: 1; }

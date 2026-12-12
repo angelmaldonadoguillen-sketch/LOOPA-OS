@@ -128,7 +128,7 @@ const IndustryBadge = ({ industry, color }) => (
 );
 
 // ── Client card ──────────────────────────────────────────────────
-const ClientCard = ({ client, projects, onClick, com = null, dinero = null }) => {
+const ClientCard = ({ client, projects, onClick, com = null, dinero = null, puntos = null }) => {
   const clientColor = resolveThemeColor(client.color);
   const cp = projects.filter(p => p.client.toLowerCase() === client.name.toLowerCase());
   const totalBudget = cp.reduce((s, p) => s + (p.budget || 0), 0);
@@ -182,17 +182,27 @@ const ClientCard = ({ client, projects, onClick, com = null, dinero = null }) =>
           </div>
           {dinero ? (
             <>
-              <div>
-                <div className="text-[22px] font-display font-bold leading-none mb-0.5 text-white" style={{ letterSpacing: '-0.03em' }}>
-                  {com ? com.ventas : 0}
+              {/* Con puntos (ADR-0005) importa lo que tiene para usar, no cuántas ventas hubo. */}
+              {puntos !== null ? (
+                <div>
+                  <div className="text-[22px] font-display font-bold leading-none mb-0.5" style={{ letterSpacing: '-0.03em', color: puntos > 0 ? 'var(--ok)' : 'var(--text-muted)' }}>
+                    {puntos.toLocaleString('es-HN')}
+                  </div>
+                  <div className="text-[10px] text-[var(--text-muted)] uppercase tracking-[0.12em]">Puntos</div>
                 </div>
-                <div className="text-[10px] text-[var(--text-muted)] uppercase tracking-[0.12em]">Ventas</div>
-              </div>
+              ) : (
+                <div>
+                  <div className="text-[22px] font-display font-bold leading-none mb-0.5 text-white" style={{ letterSpacing: '-0.03em' }}>
+                    {com ? com.ventas : 0}
+                  </div>
+                  <div className="text-[10px] text-[var(--text-muted)] uppercase tracking-[0.12em]">Ventas</div>
+                </div>
+              )}
               <div>
                 <div className="text-[13px] font-semibold leading-none mb-0.5 truncate" style={{ color: com && com.saldo > 0 ? 'var(--warn)' : 'var(--text-muted)' }}>
                   {com && com.saldo > 0 ? dinero(com.saldo) : '—'}
                 </div>
-                <div className="text-[10px] text-[var(--text-muted)] uppercase tracking-[0.12em]">Saldo</div>
+                <div className="text-[10px] text-[var(--text-muted)] uppercase tracking-[0.12em]">Por cobrar</div>
               </div>
             </>
           ) : (
@@ -226,15 +236,15 @@ const ComercialFicha = ({ client, comercial, onClose }) => {
   const cifras = [
     { k: 'Total comprado', v: r.total ? dinero(r.total) : '—' },
     r.saldo > 0
-      ? { k: 'Saldo pendiente', v: dinero(r.saldo), cls: 'debe' }
-      : { k: 'Saldo', v: r.ventas ? 'Al día' : '—', cls: r.ventas ? 'ok' : '' },
+      ? { k: 'Por cobrar', v: dinero(r.saldo), cls: 'debe' }
+      : { k: 'Por cobrar', v: r.ventas ? 'Al día' : '—', cls: r.ventas ? 'ok' : '' },
     { k: r.ventas === 1 ? 'Venta' : 'Ventas', v: r.ventas },
   ];
   if (r.ventas > 1) cifras.push({ k: 'Ticket prom.', v: dinero(r.total / r.ventas) });
   return (
     <section className="fc-bloque">
       <div className="fc-bloque-cab">
-        <div className="fc-titulo"><Icon name="briefcase" size={14} /> Comercial</div>
+        <div className="fc-titulo"><Icon name="briefcase" size={14} /> Ventas y cobro</div>
       </div>
       <div className="fc-cifras">
         {cifras.map(x => (
@@ -259,6 +269,193 @@ const ComercialFicha = ({ client, comercial, onClose }) => {
   );
 };
 
+// ── Puntos del cliente (ADR-0005) ────────────────────────────────
+// El saldo y sus movimientos, que sólo escribe el servidor. Lo ve quien vende
+// o puede gastar puntos; el Dueño, además, ajusta a mano con una nota. Sin
+// permiso de lectura (reglas de antes) el bloque no aparece.
+const TIPO_MOV = { compra: 'Compra', gasto: 'Pedido', devolucion: 'Devolución', vencimiento: 'Venció', anulacion: 'Anulación', ajuste: 'Ajuste' };
+const detalleMov = (m) => {
+  const r = m.ref || {};
+  if (m.tipo === 'compra') return [r.nombre, r.ventaN ? `venta #${r.ventaN}` : '', m.nota].filter(Boolean).join(' · ');
+  if (m.tipo === 'gasto' || m.tipo === 'devolucion') return r.titulo || '';
+  return m.nota || '';
+};
+const nuevoOpId = () => (window.crypto && crypto.randomUUID ? crypto.randomUUID() : `op-${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`);
+// Pedir con puntos (ADR-0005): el equipo elige ítems sueltos y combos del
+// catálogo; el servidor gasta los puntos y crea las tarjetas en la primera
+// columna. opId nace al abrir: un doble clic no pide dos veces.
+const PedidoPuntos = ({ client, disponible, dinero = null, onClose }) => {
+  const [catalogo, setCatalogo] = useState(null);
+  const [cant, setCant] = useState({});
+  const [error, setError] = useState('');
+  const [enviando, setEnviando] = useState(false);
+  const [opId] = useState(nuevoOpId);
+  useEffect(() => {
+    let vivo = true;
+    // Sólo nombres y puntos, del servidor: el catálogo con precios es del
+    // equipo comercial.
+    window.functions.httpsCallable('loopaPointsCatalog')({ clientId: client.id }).then(r => {
+      if (!vivo) return;
+      // Sólo ítems: los combos ya no existen (ADR-0005, pedidos).
+      const lista = (((r && r.data) || {}).items || [])
+        .filter(s => s && s.puntos > 0 && s.clase !== 'paquete')
+        .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
+      setCatalogo(lista);
+    }, () => { if (vivo) setCatalogo([]); });
+    return () => { vivo = false; };
+  }, []);
+  const lineas = (catalogo || []).filter(s => cant[s.id] > 0).map(s => ({ s, cantidad: cant[s.id] }));
+  const total = lineas.reduce((a, l) => a + l.s.puntos * l.cantidad, 0);
+  const alcanza = total > 0 && total <= disponible;
+  const cambiar = (s, d) => setCant(c => ({ ...c, [s.id]: Math.max(0, Math.min(50, (c[s.id] || 0) + d)) }));
+  const pedir = async () => {
+    if (!alcanza || enviando) return;
+    setEnviando(true); setError('');
+    try {
+      const r = await window.functions.httpsCallable('loopaPointsOrder')({ clientId: client.id, opId, lineas: lineas.map(l => ({ serviceId: l.s.id, cantidad: l.cantidad })) });
+      const d = (r && r.data) || {};
+      window.frameToast?.(`Listo: ${d.tarjetas} tarjeta${d.tarjetas === 1 ? '' : 's'} en el tablero por ${Number(d.puntos || total).toLocaleString('es-HN')} puntos.`);
+      onClose();
+    } catch (e) {
+      setError((e && e.message) || 'No se pudo hacer el pedido.');
+      setEnviando(false);
+    }
+  };
+  return (
+    <div className="fc-ajuste fc-pedido" data-test="pedido-puntos">
+      <div className="fc-pedido-cab"><b>Pedir por el cliente</b><span className="tnum">{disponible.toLocaleString('es-HN')} disponibles</span></div>
+      {catalogo === null ? <div className="fc-vacio">Cargando el catálogo…</div>
+        : catalogo.length === 0 ? <div className="fc-vacio">Todavía no hay ítems con puntos. Se los ponés a cada uno en Servicios › Ítems.</div>
+        : (
+          <div className="fc-pedido-lista">
+            {catalogo.map(s => (
+              <div key={s.id} className={`fc-pedido-fila${cant[s.id] ? ' on' : ''}`}>
+                <span className="fc-pedido-nombre">{s.nombre}{s.dias > 0 && <small>{s.dias} {s.dias === 1 ? 'día' : 'días'}</small>}</span>
+                <span className="fc-pedido-pts tnum">{s.puntos.toLocaleString('es-HN')} pts</span>
+                <span className="fc-pedido-cant">
+                  <button aria-label={`Quitar ${s.nombre}`} disabled={!cant[s.id] || enviando} onClick={() => cambiar(s, -1)}>−</button>
+                  <b className="tnum">{cant[s.id] || 0}</b>
+                  <button aria-label={`Agregar ${s.nombre}`} disabled={enviando || (cant[s.id] || 0) >= 50} onClick={() => cambiar(s, 1)}>+</button>
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+      <div className="fc-pedido-total tnum">
+        <span>Total</span>
+        <b className={total > disponible ? 'falta' : undefined}>{total.toLocaleString('es-HN')} pts</b>
+        <small>{dinero && total > 0 ? `${dinero(LoopaPuntos.enLempiras(total))} · ` : ''}{total > disponible ? `Faltan ${(total - disponible).toLocaleString('es-HN')} puntos` : `Quedan ${(disponible - total).toLocaleString('es-HN')}`}</small>
+      </div>
+      {error && <div className="fc-ajuste-error">{error}</div>}
+      <div className="fc-acciones" style={{ marginTop: 4 }}>
+        <button className="fc-boton primario" disabled={!alcanza || enviando} onClick={pedir}>{enviando ? 'Pidiendo…' : 'Pedir y crear tarjetas'}</button>
+        <button className="fc-boton" disabled={enviando} onClick={onClose}>Cancelar</button>
+      </div>
+      <div className="fc-vacio">Queda agendado de una: las tarjetas entran en la primera columna del tablero, repartidas en los próximos 30 días. Mientras sigan ahí, se pueden devolver sus puntos. Lo que el cliente pide desde su portal llega a Pedidos.</div>
+    </div>
+  );
+};
+
+const PuntosFicha = ({ client, dinero = null }) => {
+  const [saldo, setSaldo] = useState(undefined); // undefined: cargando; null: sin saldo
+  const [movs, setMovs] = useState([]);
+  const [oculto, setOculto] = useState(false);
+  const [verTodos, setVerTodos] = useState(false);
+  const [ajuste, setAjuste] = useState(null);
+  const [enviando, setEnviando] = useState(false);
+  const [pedir, setPedir] = useState(false);
+  const permisos = LoopaPermisos.usePermisos();
+  const servidor = window.LoopaPuntosServidor ? window.LoopaPuntosServidor.use() : 'listo';
+  useEffect(() => {
+    if (!window.db || !client || !client.id) { setOculto(true); return undefined; }
+    const caer = () => setOculto(true);
+    const u1 = window.db.collection('loopa_points').doc(client.id).onSnapshot(d => setSaldo(d.exists ? d.data() : null), caer);
+    const u2 = window.db.collection('loopa_point_moves').where('clientId', '==', client.id).onSnapshot(q => {
+      setMovs(q.docs.map(d => d.data()).sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : a.id < b.id ? 1 : -1)));
+    }, caer);
+    return () => { u1(); u2(); };
+  }, [client && client.id]);
+  if (oculto || saldo === undefined) return null;
+  const hoy = localISO(new Date());
+  const r = LoopaPuntos.resumen(saldo, hoy);
+  const usados = Math.max(0, -movs.filter(m => m.tipo === 'gasto' || m.tipo === 'devolucion').reduce((a, m) => a + m.puntos, 0));
+  const lista = verTodos ? movs : movs.slice(0, 6);
+  const abrirAjuste = () => setAjuste({ signo: 1, cantidad: '', nota: '', vence: true, dias: '90', opId: nuevoOpId(), error: '' });
+  const cantidad = ajuste ? Math.round(Number(ajuste.cantidad || 0)) : 0;
+  const listo = !!ajuste && cantidad > 0 && !!ajuste.nota.trim() && (ajuste.signo < 0 || !ajuste.vence || Number(ajuste.dias) >= 1);
+  const guardar = async () => {
+    if (!listo || enviando) return;
+    setEnviando(true);
+    try {
+      await window.functions.httpsCallable('loopaPointsAdjust')({
+        clientId: client.id, puntos: ajuste.signo * cantidad, nota: ajuste.nota.trim(), opId: ajuste.opId,
+        vigenciaDias: ajuste.signo > 0 && ajuste.vence ? Math.max(1, Math.round(Number(ajuste.dias))) : null,
+      });
+      setAjuste(null);
+    } catch (e) {
+      setAjuste(a => a && { ...a, error: (e && e.message) || 'No se pudo guardar el ajuste.' });
+    } finally { setEnviando(false); }
+  };
+  return (
+    <section className="fc-bloque" data-test="ficha-puntos">
+      <div className="fc-bloque-cab">
+        <div className="fc-titulo"><Icon name="coin" size={14} /> Puntos</div>
+        {servidor === 'listo' && !ajuste && !pedir && (
+          <div className="fc-cab-acciones">
+            {permisos.puede('puntos') && r.disponible > 0 && <button className="fc-cab-btn primario" onClick={() => setPedir(true)}>Pedir por el cliente</button>}
+            {permisos.esDueno && <button className="fc-cab-btn" onClick={abrirAjuste}>Ajustar</button>}
+          </div>
+        )}
+      </div>
+      {(saldo || movs.length > 0) ? (
+        <div className="fc-cifras">
+          <div className="fc-cifra"><b className={r.disponible > 0 ? 'ok' : undefined}>{r.disponible.toLocaleString('es-HN')}</b><span className="fc-etiqueta">{dinero && r.disponible > 0 ? `Disponibles · ${dinero(LoopaPuntos.enLempiras(r.disponible))}` : 'Disponibles'}</span></div>
+          <div className="fc-cifra"><b className={r.proximo ? 'debe' : undefined}>{r.proximo ? r.proximo.puntos.toLocaleString('es-HN') : '—'}</b><span className="fc-etiqueta">{r.proximo ? `Vencen el ${fmtDate(r.proximo.vence)}` : 'Por vencer'}</span></div>
+          <div className="fc-cifra"><b>{usados.toLocaleString('es-HN')}</b><span className="fc-etiqueta">Usados</span></div>
+        </div>
+      ) : (
+        <div className="fc-vacio">Sin puntos todavía. Entran al venderle un plan (Nueva venta).</div>
+      )}
+      {servidor === 'falta' && (permisos.esDueno || permisos.puede('puntos')) && <div className="fc-vacio">Pedir y ajustar puntos se activa cuando se publique el servidor nuevo.</div>}
+      {pedir && <PedidoPuntos client={client} disponible={r.disponible} dinero={dinero} onClose={() => setPedir(false)} />}
+      {ajuste && (
+        <div className="fc-ajuste">
+          <div className="fc-ajuste-fila">
+            <div className="fc-seg" role="group" aria-label="Sumar o restar">
+              <button className={ajuste.signo > 0 ? 'on' : ''} onClick={() => setAjuste(a => ({ ...a, signo: 1 }))}>Sumar</button>
+              <button className={ajuste.signo < 0 ? 'on' : ''} onClick={() => setAjuste(a => ({ ...a, signo: -1 }))}>Restar</button>
+            </div>
+            <input className="fc-input tnum" style={{ width: 90 }} inputMode="numeric" placeholder="Puntos" aria-label="Puntos" autoFocus
+              value={ajuste.cantidad} onChange={e => setAjuste(a => ({ ...a, cantidad: e.target.value.replace(/[^0-9]/g, ''), error: '' }))} />
+            {ajuste.signo > 0 && (
+              <label className="fc-ajuste-vence">
+                <input type="checkbox" checked={ajuste.vence} onChange={e => setAjuste(a => ({ ...a, vence: e.target.checked }))} /> Vencen a los
+                <input className="fc-input tnum" style={{ width: 56 }} inputMode="numeric" disabled={!ajuste.vence} aria-label="Días de vigencia"
+                  value={ajuste.dias} onChange={e => setAjuste(a => ({ ...a, dias: e.target.value.replace(/[^0-9]/g, '') }))} /> días
+              </label>
+            )}
+          </div>
+          <input className="fc-input" placeholder="Por qué (queda en el historial)" aria-label="Nota del ajuste" value={ajuste.nota}
+            onChange={e => setAjuste(a => ({ ...a, nota: e.target.value, error: '' }))} onKeyDown={e => { if (e.key === 'Enter') guardar(); }} />
+          {ajuste.error && <div className="fc-ajuste-error">{ajuste.error}</div>}
+          <div className="fc-acciones" style={{ marginTop: 8 }}>
+            <button className="fc-boton primario" disabled={!listo || enviando} onClick={guardar}>{enviando ? 'Guardando…' : ajuste.signo > 0 ? 'Sumar puntos' : 'Restar puntos'}</button>
+            <button className="fc-boton" disabled={enviando} onClick={() => setAjuste(null)}>Cancelar</button>
+          </div>
+        </div>
+      )}
+      {lista.map(m => (
+        <div key={m.id} className="fc-mov">
+          <span className="fc-mov-que">{TIPO_MOV[m.tipo] || m.tipo}{detalleMov(m) && <small>{detalleMov(m)}</small>}</span>
+          <span className={`fc-mov-pts tnum ${m.puntos > 0 ? 'mas' : 'menos'}`}>{m.puntos > 0 ? '+' : '−'}{Math.abs(m.puntos).toLocaleString('es-HN')}</span>
+          <span className="fc-mov-fecha tnum">{fmtDate(m.fecha)} · saldo {Number(m.saldo || 0).toLocaleString('es-HN')}</span>
+        </div>
+      ))}
+      {movs.length > 6 && <button className="fc-mas" onClick={() => setVerTodos(v => !v)}>{verTodos ? 'Ver menos' : `Ver los ${movs.length} movimientos`}</button>}
+    </section>
+  );
+};
+
 // Tareas que cuentan para el mes: las que empiezan este mes (igual que
 // clientMonthlyProgress), sin archivadas.
 const tareasDelMes = (cp, today = TODAY) => {
@@ -269,9 +466,8 @@ const hoyISO = () => localISO(new Date(TODAY));
 const nombreMes = () => new Date(TODAY).toLocaleDateString('es-ES', { month: 'long' });
 
 // ── Client detail panel ──────────────────────────────────────────
-const ClientDetail = ({ client, projects, columns = [], onClose, onUpdate, onDelete, onSetPortal, onTogglePortalTask, comercial = null }) => {
+const ClientDetail = ({ client, projects, columns = [], onClose, onUpdate, onDelete, onSetPortal, onTogglePortalTask, comercial = null, puntos = 0 }) => {
   const [confirmDel, setConfirmDel] = useState(false);
-  const [savingPortal, setSavingPortal] = useState(false);
   const [filtro, setFiltro] = useState('pendientes');
   const [verTodas, setVerTodas] = useState(false);
   if (!client) return null;
@@ -281,7 +477,9 @@ const ClientDetail = ({ client, projects, columns = [], onClose, onUpdate, onDel
   const hoy = hoyISO();
   const vencida = (p) => !isClosed(p) && p.deadline && p.deadline < hoy;
 
-  const upd        = (patch) => onUpdate({ ...client, ...patch });
+  // Sin el permiso «Clientes» la ficha se ve igual pero no se edita.
+  const editable   = !!onUpdate;
+  const upd        = (patch) => { if (onUpdate) onUpdate({ ...client, ...patch }); };
   const addTags    = (list) => upd({ tags: [...new Set([...client.tags, ...list])] });
   const removeTag  = (t) => upd({ tags: client.tags.filter(x => x !== t) });
 
@@ -344,19 +542,20 @@ const ClientDetail = ({ client, projects, columns = [], onClose, onUpdate, onDel
             <ClientAvatar client={client} size={56} />
             <div className="fc-cabecera-texto">
               <InlineEdit
+                readOnly={!editable}
                 value={client.name}
                 onChange={(v) => upd({ name: v })}
                 className="font-display font-bold text-[22px] leading-tight"
               />
               <div className="fc-sub">
                 {empresa && <><span>{empresa}</span><span className="fc-sep">·</span></>}
-                <InlineEdit value={client.industry} onChange={(v) => upd({ industry: v })} placeholder="Industria…" className="text-[13px] text-[var(--text-dim)]" />
+                <InlineEdit readOnly={!editable} value={client.industry} onChange={(v) => upd({ industry: v })} placeholder="Industria…" className="text-[13px] text-[var(--text-dim)]" />
                 {datosCom && datosCom.canal && <><span className="fc-sep">·</span><span>Llegó por {datosCom.canal}</span></>}
               </div>
               {comercial && (
                 <div className="fc-acciones">
                   <button className="fc-boton primario" onClick={() => { onClose && onClose(); comercial.onNuevaVenta(client.id, client.name); }}>
-                    <Icon name="plus" size={12} strokeWidth={2.4} /> Nueva venta
+                    <Icon name="plus" size={12} strokeWidth={2.4} /> Vender plan
                   </button>
                   {comercial.onResultados && (
                     <button className="fc-boton" data-test="ficha-resultados" onClick={() => { onClose && onClose(); comercial.onResultados(client.id); }}>
@@ -369,6 +568,19 @@ const ClientDetail = ({ client, projects, columns = [], onClose, onUpdate, onDel
           </div>
 
           <div className="fc-cuerpo">
+            {/* Puntos (ADR-0005): lo primero, es lo que el cliente compra y gasta. Para quien vende o puede gastar puntos. */}
+            {(comercial || LoopaPermisos.puede('puntos')) && <PuntosFicha client={client} dinero={comercial ? comercial.dinero : null} />}
+
+            {/* El portal: el enlace que se le manda al cliente para que reparta sus puntos y siga el avance. */}
+            <section className="fc-bloque fc-bloque-portal">
+              <CompartirPortal clienteId={client.id} nombre={client.name}
+                telefono={client.contact.phone === '—' ? '' : client.contact.phone}
+                email={client.contact.email === '—' ? '' : client.contact.email}
+                puntos={puntos}
+                onPublicar={onSetPortal ? () => onSetPortal(client, true) : null}
+                onDesactivar={onSetPortal ? () => onSetPortal(client, false) : null} />
+            </section>
+
             {/* Cómo va el mes: una cifra, una barra, una leyenda */}
             <section className="fc-bloque">
               <div className="fc-bloque-cab">
@@ -427,6 +639,7 @@ const ClientDetail = ({ client, projects, columns = [], onClose, onUpdate, onDel
                   <React.Fragment key={row.key}>
                     {filaDato(row.icon, row.label,
                       <InlineEdit
+                        readOnly={!editable}
                         value={row.value === '—' ? '' : row.value}
                         onChange={(v) => upd({ contact: { ...client.contact, [row.key]: v || '—' } })}
                         placeholder={row.ph}
@@ -439,39 +652,17 @@ const ClientDetail = ({ client, projects, columns = [], onClose, onUpdate, onDel
                     {client.tags.map(t => (
                       <span key={t} className="group flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] bg-[var(--surface-3)] text-[var(--text-dim)]">
                         #{t}
-                        <button className="opacity-0 group-hover:opacity-100 transition-opacity" onClick={() => removeTag(t)}>
-                          <Icon name="x" size={10} />
-                        </button>
+                        {editable && (
+                          <button className="opacity-0 group-hover:opacity-100 transition-opacity" onClick={() => removeTag(t)}>
+                            <Icon name="x" size={10} />
+                          </button>
+                        )}
                       </span>
                     ))}
-                    <TagAdd onAdd={addTags} />
+                    {editable && <TagAdd onAdd={addTags} />}
                   </div>)}
                 {filaDato('edit', 'Notas',
-                  <InlineEdit value={client.notes} onChange={(v) => upd({ notes: v })} placeholder="Preferencias, acuerdos, cosas a recordar…" multiline className="text-[13px] text-[var(--text-dim)] leading-relaxed" />, true)}
-                {/* Portal externo: una proyección segura y controlada del trabajo. */}
-                {filaDato('globe', 'Portal',
-                  <div>
-                    <div className="fc-portal">
-                      <span className={client.portalPublished ? 'fc-portal-estado on' : 'fc-portal-estado'}>
-                        {client.portalPublished ? 'Publicado: el cliente ve avance y entregables' : 'Sin publicar'}
-                      </span>
-                      <button
-                        disabled={savingPortal}
-                        onClick={async () => { setSavingPortal(true); try { await onSetPortal(client, !client.portalPublished); } finally { setSavingPortal(false); } }}
-                        className="fc-boton"
-                        style={client.portalPublished ? { color: 'var(--danger)' } : undefined}
-                      >
-                        {savingPortal ? 'Guardando…' : client.portalPublished ? 'Desactivar' : 'Publicar portal'}
-                      </button>
-                    </div>
-                    {client.portalPublished && client.portalToken && (
-                      <div className="fc-portal-enlace">
-                        <div className="field px-2.5 py-2 text-[11px] truncate flex-1 tnum" style={{ color: 'var(--text-muted)' }}>{clientPortalUrl(client.portalToken)}</div>
-                        <button onClick={() => navigator.clipboard.writeText(clientPortalUrl(client.portalToken)).then(() => window.frameToast?.('Enlace del portal copiado.'))} className="p-2 rounded-md" style={{ background: 'var(--surface-3)', color: 'var(--text-dim)' }} title="Copiar enlace"><Icon name="copy" size={13} /></button>
-                        <a href={clientPortalUrl(client.portalToken)} target="_blank" rel="noopener noreferrer" className="p-2 rounded-md" style={{ background: 'var(--surface-3)', color: 'var(--text-dim)' }} title="Abrir portal"><Icon name="external" size={13} /></a>
-                      </div>
-                    )}
-                  </div>, true)}
+                  <InlineEdit readOnly={!editable} value={client.notes} onChange={(v) => upd({ notes: v })} placeholder="Preferencias, acuerdos, cosas a recordar…" multiline className="text-[13px] text-[var(--text-dim)] leading-relaxed" />, true)}
               </div>
             </section>
 
@@ -506,7 +697,8 @@ const ClientDetail = ({ client, projects, columns = [], onClose, onUpdate, onDel
                             </div>
                           </div>
                           <button
-                            onClick={() => onTogglePortalTask(p, !visible)}
+                            disabled={!onTogglePortalTask}
+                            onClick={() => onTogglePortalTask && onTogglePortalTask(p, !visible)}
                             className={visible ? 'fc-visible' : 'fc-visible oculta'}
                             title={visible ? 'Se ve en el portal. Click para ocultar.' : 'Oculta del portal. Click para mostrar.'}
                           >
@@ -860,6 +1052,20 @@ const ClientsSection = ({ clients, projects, columns = [], onCreateClient, onUpd
   const [conSaldo, setConSaldo] = useState(false);
   const com = (id) => (comercial && comercial.porCliente[id]) || null;
   const saldoTotal = comercial ? clients.reduce((a, c) => a + ((com(c.id) || {}).saldo || 0), 0) : 0;
+  // Los puntos de cada cliente (ADR-0005), para la tarjeta: lo que tiene para
+  // usar hoy. Los lee quien vende o puede gastar puntos.
+  const permisosLista = LoopaPermisos.usePermisos();
+  const vePuntos = !!comercial || permisosLista.puede('puntos');
+  const [puntos, setPuntos] = useState(null);
+  useEffect(() => {
+    if (!vePuntos || !window.db) { setPuntos(null); return undefined; }
+    return window.db.collection('loopa_points').onSnapshot(q => {
+      const hoy = localISO(new Date());
+      const m = {};
+      q.docs.forEach(d => { m[d.id] = LoopaPuntos.resumen(d.data(), hoy).disponible; });
+      setPuntos(m);
+    }, () => setPuntos(null));
+  }, [vePuntos]);
 
   const openClient = openClientId ? clients.find(c => c.id === openClientId) : null;
 
@@ -914,20 +1120,20 @@ const ClientsSection = ({ clients, projects, columns = [], onCreateClient, onUpd
             <button onClick={() => setConSaldo(v => !v)}
               className="px-3 py-1.5 rounded-md text-[12px] font-medium transition-colors whitespace-nowrap"
               style={conSaldo ? { background: 'var(--warn-soft-2)', color: 'var(--warn)' } : { background: 'var(--surface-2)', color: 'var(--text-dim)' }}>
-              Con saldo{saldoTotal > 0 ? ' · ' + comercial.dinero(saldoTotal) : ''}
+              Por cobrar{saldoTotal > 0 ? ' · ' + comercial.dinero(saldoTotal) : ''}
             </button>
           )}
 
           <div className="flex-1" />
 
-          <button
+          {onCreateClient && <button
             onClick={() => setShowNew(true)}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[13px] font-semibold hover:brightness-110 transition"
             style={{ background: 'var(--accent)', color: 'var(--accent-on)' }}
           >
             <Icon name="plus" size={13} strokeWidth={2.4} />
             Nuevo cliente
-          </button>
+          </button>}
         </header>
 
         {/* Grid */}
@@ -951,7 +1157,7 @@ const ClientsSection = ({ clients, projects, columns = [], onCreateClient, onUpd
                   {search ? `Sin resultados para "${search}"` : tableroVentas ? 'Este tablero no tiene clientes' : 'Sin clientes aún'}
                 </div>
               </div>
-              {!search && (
+              {!search && onCreateClient && (
                 <button
                   onClick={() => setShowNew(true)}
                   className="text-[13px] font-semibold px-4 py-2 rounded-lg transition hover:brightness-110"
@@ -974,6 +1180,7 @@ const ClientsSection = ({ clients, projects, columns = [], onCreateClient, onUpd
                   onClick={() => onOpenClient(c.id)}
                   com={com(c.id)}
                   dinero={comercial ? comercial.dinero : null}
+                  puntos={puntos ? (puntos[c.id] || 0) : null}
                 />
               ))}
             </div>
@@ -992,6 +1199,7 @@ const ClientsSection = ({ clients, projects, columns = [], onCreateClient, onUpd
           onDelete={onDeleteClient}
           onSetPortal={onSetClientPortal}
           onTogglePortalTask={onTogglePortalTask}
+          puntos={puntos ? (puntos[openClient.id] || 0) : 0}
           comercial={comercial}
         />
       )}

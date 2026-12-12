@@ -87,17 +87,27 @@ test('reglasParaFrame: las reglas publicadas siguen todas, salvo lo que cambia L
   const cuenta = {};
   nuevas.forEach(l => { cuenta[l] = (cuenta[l] || 0) + 1; });
   const faltan = lineas(base).filter(l => !(cuenta[l]-- > 0));
-  // Sólo las 4 que LOOPA reemplaza a propósito (borrar tareas de venta, fichas
-  // con ventas) y las 3 de hasProjectAccess que impedían listar las tareas
-  // compartidas (2026-11-10: ver reglas.test.cjs, «tareas compartidas»).
+  // Sólo las que LOOPA reemplaza a propósito: borrar tareas de venta y fichas
+  // con ventas; las 3 de hasProjectAccess que impedían listar las tareas
+  // compartidas (2026-11-10: ver reglas.test.cjs, «tareas compartidas»); y
+  // las de los rangos (2026-12-10: crear tableros de equipo, configurar el
+  // tablero, la papelera y el alta/edición del propio perfil, ver «rangos:»).
   assert.deepEqual(faltan, [
     '(data.keys().hasAll([\'viewerIds\'])',
     '&& data.viewerIds is list',
     '&& myUid() in data.viewerIds)',
+    "&& request.resource.data.kind in ['personal', 'team'];",
+    'allow read, write: if isMember(wsId)',
+    "&& doc in ['kanban_columns', 'project_types', 'display_settings', 'daily_routine'];",
+    'allow read, delete: if memberOfExisting();',
+    'allow create:       if memberOfIncoming();',
+    'allow update:       if memberOfExisting() && memberOfIncoming();',
     'allow delete: if memberOfExisting();',
     'allow read, delete: if memberOfExisting();',
     'allow create:       if memberOfIncoming();',
     'allow update:       if memberOfExisting() && memberOfIncoming();',
+    "&& request.resource.data.get('platformAdmin', false) == false;",
+    "== resource.data.get('platformAdmin', false);",
   ]);
   // Y lo publicado el 2026-10-15 está.
   ['function memberOfAnyBoard(data) {', 'function visibilityUnchanged() {', '&& memberOfAnyBoard(resource.data)'].forEach(l => assert.ok(nuevo.has(l), l));

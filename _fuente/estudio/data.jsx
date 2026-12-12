@@ -504,7 +504,8 @@ const boardColumns = (columns, projects, ajenas = {}, nombres = {}) => {
   const mias = new Set((columns || []).map(c => c.id));
   const extra = [];
   (projects || []).forEach(p => {
-    if (!p.status || mias.has(p.status) || extra.some(c => c.id === p.status)) return;
+    // Archivada no es una columna: esas tarjetas se ven en su filtro.
+    if (!p.status || p.status === 'archived' || mias.has(p.status) || extra.some(c => c.id === p.status)) return;
     const origen = Object.keys(ajenas).find(id => (ajenas[id] || []).some(c => c.id === p.status));
     const columna = origen ? ajenas[origen].find(c => c.id === p.status) : null;
     extra.push({ ...(columna || { id: p.status, label: p.status, color: '#8a8a8e' }),

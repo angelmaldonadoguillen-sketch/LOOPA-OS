@@ -222,20 +222,22 @@ const MemberCard = ({ member, projects, onClick }) => {
 };
 
 // ── Member detail panel ──────────────────────────────────────────
-const MemberDetail = ({ member, projects, onClose, onUpdate, onDelete, currentUserId }) => {
+const MemberDetail = ({ member, projects, onClose, onUpdate, onDelete, currentUserId, puedeEditarOtros = false }) => {
   const [confirmDel, setConfirmDel] = useState(false);
   const [uploading,  setUploading]  = useState(false);
   const fileRef = useRef(null);
   if (!member) return null;
 
   const isOwnProfile = member.id === currentUserId;
+  // El perfil propio lo edita cada uno; el de los demás, sólo el Dueño.
+  const editable = isOwnProfile || puedeEditarOtros;
 
   const all    = projects.filter(p => (p.assignees || []).includes(member.id));
   const active = all.filter(p => !isClosed(p));
   const done   = all.filter(p => isCompletionStatus(p.status));
   const avail  = getAvail(member.availability);
 
-  const upd         = (patch) => onUpdate({ ...member, ...patch });
+  const upd         = (patch) => { if (editable) onUpdate({ ...member, ...patch }, patch); };
   const addSkill    = (s) => { if (!s.trim()) return; upd({ skills: [...new Set([...(member.skills || []), s.trim()])] }); };
   const removeSkill = (s) => upd({ skills: (member.skills || []).filter(x => x !== s) });
 
@@ -348,12 +350,14 @@ const MemberDetail = ({ member, projects, onClose, onUpdate, onDelete, currentUs
               </div>
               <div className="flex-1 min-w-0">
                 <InlineEdit
+                  readOnly={!editable}
                   value={member.name}
                   onChange={(v) => upd({ name: v })}
                   className="font-display font-bold text-[22px] leading-tight"
                 />
                 <div className="mt-1">
                   <InlineEdit
+                    readOnly={!editable}
                     value={member.role}
                     onChange={(v) => upd({ role: v })}
                     placeholder="Rol en el equipo…"
@@ -366,6 +370,13 @@ const MemberDetail = ({ member, projects, onClose, onUpdate, onDelete, currentUs
             {/* Availability dropdown */}
             <div className="flex items-center gap-3 mb-5">
               <span className="ui-section-label">Estado</span>
+              {!editable ? (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[12px] font-medium"
+                  style={{ background: colorAlpha(avail.color, 9), color: avail.color }}>
+                  <span className="w-1.5 h-1.5 rounded-full" style={{ background: avail.color }}></span>
+                  {avail.label}
+                </span>
+              ) : (
               <Dropdown
                 trigger={
                   <button
@@ -395,6 +406,7 @@ const MemberDetail = ({ member, projects, onClose, onUpdate, onDelete, currentUs
                   </MenuItem>
                 ))}
               </Dropdown>
+              )}
             </div>
 
             {/* Stats strip */}
@@ -433,6 +445,7 @@ const MemberDetail = ({ member, projects, onClose, onUpdate, onDelete, currentUs
                     </div>
                     <div className="px-3 py-1">
                       <InlineEdit
+                        readOnly={!editable}
                         value={member[row.key] || '—'}
                         onChange={(v) => upd({ [row.key]: v })}
                         className={`text-[13px] ${row.mono ? 'font-mono' : ''}`}
@@ -450,12 +463,14 @@ const MemberDetail = ({ member, projects, onClose, onUpdate, onDelete, currentUs
                 {(member.skills || []).map(s => (
                   <span key={s} className="group flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] bg-[var(--surface-2)] text-[var(--text-dim)]">
                     {s}
-                    <button className="opacity-0 group-hover:opacity-100 transition-opacity" onClick={() => removeSkill(s)}>
-                      <Icon name="x" size={10} />
-                    </button>
+                    {editable && (
+                      <button className="opacity-0 group-hover:opacity-100 transition-opacity" onClick={() => removeSkill(s)}>
+                        <Icon name="x" size={10} />
+                      </button>
+                    )}
                   </span>
                 ))}
-                <SkillAdd onAdd={addSkill} />
+                {editable && <SkillAdd onAdd={addSkill} />}
               </div>
             </section>
 
@@ -463,6 +478,7 @@ const MemberDetail = ({ member, projects, onClose, onUpdate, onDelete, currentUs
             <section>
               <div className="ui-section-label mb-2">Bio</div>
               <InlineEdit
+                readOnly={!editable}
                 value={member.bio || ''}
                 onChange={(v) => upd({ bio: v })}
                 placeholder="Breve descripción del rol y experiencia…"
@@ -823,7 +839,7 @@ const InviteMember = ({ canInvite, full, count, onInvite, sent = [], onCancel })
 // pending → solicitudes de acceso a la PLATAFORMA (sólo las ve el admin)
 // Son dos listas distintas a propósito: antes ambas salían de la misma y por
 // eso cada usuario veía un "equipo" diferente.
-const TeamSection = ({ team, pending = [], projects, onUpdateMember, onDeleteMember, openMemberId, onOpenMember, onCloseMember, currentUserId, onApproveUser, onRejectUser, workspaceName, canInvite, onInvite, sentInvites = [], onCancelInvite }) => {
+const TeamSection = ({ team, pending = [], projects, onUpdateMember, onDeleteMember, puedeEditarOtros = false, openMemberId, onOpenMember, onCloseMember, currentUserId, onApproveUser, onRejectUser, workspaceName, canInvite, onInvite, sentInvites = [], onCancelInvite }) => {
   const [search, setSearch]         = useState('');
   const [filterAvail, setFilterAvail] = useState('all');
 
@@ -966,6 +982,7 @@ const TeamSection = ({ team, pending = [], projects, onUpdateMember, onDeleteMem
           onUpdate={onUpdateMember}
           onDelete={onDeleteMember}
           currentUserId={currentUserId}
+          puedeEditarOtros={puedeEditarOtros}
         />
       )}
 

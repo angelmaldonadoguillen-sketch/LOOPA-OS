@@ -30,8 +30,8 @@ baseCss = tint(baseCss);
 // Módulos de la fusión (Fase 2): se arman ANTES de app.jsx en el mismo
 // script de Babel, en este orden fijo. Producción sólo aparece en el menú con
 // la bandera ?produccion (ver produccion/calendario.jsx).
-const MODULES = ['../functions/production-plan/ficha.js', 'datos/fusion.js', 'datos/fuente.js', 'produccion/nucleo.js', 'produccion/datos-reales.js', 'produccion/calendario.jsx', 'produccion/tablero.jsx', 'produccion/resumen.jsx', 'produccion/cliente.jsx', 'shell/navegacion.jsx', 'catalogo/ficha.jsx', 'datos/resultados.js', 'resultados/resultados.jsx'];
-const MODULE_CSS = ['produccion/produccion.css', 'shell/navegacion.css', 'catalogo/ficha.css', 'resultados/resultados.css', 'shell/sistema.css'];
+const MODULES = ['../functions/production-plan/ficha.js', '../functions/production-plan/puntos.js', '../functions/production-plan/modalidades.js', 'datos/fusion.js', 'datos/fuente.js', 'produccion/nucleo.js', 'produccion/datos-reales.js', 'produccion/calendario.jsx', 'produccion/tablero.jsx', 'produccion/resumen.jsx', 'produccion/cliente.jsx', 'shell/navegacion.jsx', 'catalogo/ficha.jsx', 'datos/resultados.js', 'resultados/resultados.jsx', 'datos/permisos.js', 'usuarios/usuarios.jsx', 'portal/compartir.jsx', 'pedidos/pedidos.jsx'];
+const MODULE_CSS = ['produccion/produccion.css', 'shell/navegacion.css', 'catalogo/ficha.css', 'resultados/resultados.css', 'usuarios/usuarios.css', 'pedidos/pedidos.css', 'portal/compartir.css', 'shell/sistema.css'];
 const modulesSrc = MODULES.map(f => `// ── módulo: ${f} ──\n${fs.readFileSync(path.join(here, f), 'utf8')}`).join('\n');
 
 // ── Producción (antes FRAME), Fase 4 · un solo sistema ──────────────────
@@ -99,7 +99,7 @@ const ESTUDIO_TOKENS = `.estudio {
 }
 .estudio button, .estudio input, .estudio select, .estudio textarea { font-family: inherit; }
 `;
-const estudioCss = scopeCss(['frame.css', 'ventas-linea.css', 'muro.css', 'ficha-cliente.css', 'calendario.css', 'tarea.css', 'sistema.css'].map(f => fs.readFileSync(path.join(here, 'estudio', f), 'utf8')).join('\n'), '.estudio') + ESTUDIO_TOKENS;
+const estudioCss = scopeCss(['frame.css', 'ventas-linea.css', 'muro.css', 'ficha-cliente.css', 'calendario.css', 'tarea.css', 'puntos-portal.css', 'sistema.css'].map(f => fs.readFileSync(path.join(here, 'estudio', f), 'utf8')).join('\n'), '.estudio') + ESTUDIO_TOKENS;
 
 let extraCss = tint([fs.readFileSync(path.join(here, 'extra.css'), 'utf8'), ...MODULE_CSS.map(f => fs.readFileSync(path.join(here, f), 'utf8')), estudioCss].join('\n'));
 const app = tint(`${modulesSrc}\n${estudio}\n// ── app.jsx ──\n${fs.readFileSync(path.join(here, 'app.jsx'), 'utf8')}`);

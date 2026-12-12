@@ -610,7 +610,7 @@ test('portal: el documento cumple los valores que exige validPortal', () => {
   const ws = (avatar) => ({ id: 'ws1', name: largo, ownerId: 'u1', members: { u1: { avatar } } });
   const doc = P.buildPortalDocument({ client: c, tasks, allClients: [c], workspace: ws('https://lh3.googleusercontent.com/a/foto'), published: true, columns: [], customTypes: [{ id: 'sin-nombre' }], now: TODAY });
   assert.equal(doc.clientName.length, 200);
-  assert.equal(doc.studioName.length, 200);
+  assert.equal(doc.studioName, 'Axioma Latam', 'el cliente le compra a Axioma Latam: el nombre del tablero (aunque sea largo) es interno');
   assert.equal(doc.studioAvatar, '', 'una URL no es un avatar válido para la regla');
   assert.equal(doc.tasks[0].type, 'sin-nombre', 'tipo propio sin nombre: su id, nunca undefined');
   assert.ok(doc.clientInitials.length > 0 && doc.clientInitials.length <= 4);

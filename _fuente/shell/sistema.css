@@ -221,6 +221,8 @@ button:focus-visible, .btn:focus-visible, a:focus-visible, [role="button"]:focus
 .service-model, .service-recommended, .service-special-client {
   border-color: transparent; background: color-mix(in srgb, currentColor 14%, transparent); font-family: inherit;
 }
+/* «Recomendado» heredaba el texto oscuro del acento: sobre su relleno teñido no se leía. */
+.service-recommended { color: var(--text); }
 .estudio.estudio .paquete-chip { border-color: transparent; background: rgba(255, 255, 255, 0.08); color: var(--text-dim); font-weight: 500; }
 
 /* Nueva venta: los pasos como control segmentado y el buscador con relleno. */

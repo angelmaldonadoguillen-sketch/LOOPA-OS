@@ -25,6 +25,8 @@ const context = {
     kanbanColumns: [{ id: 'review', label: 'Revisión' }],
   },
   PROJECT_TYPES: [], STATUSES: [], console,
+  // Rangos: quien comparte tiene los dos permisos (las reglas lo vuelven a pedir).
+  puede: () => true,
   notifyWriteError: error => messages.push(error.message),
   firebase: { firestore: { FieldValue: { arrayUnion: id => ({ add: id }), arrayRemove: id => ({ remove: id }) } } },
   window: {

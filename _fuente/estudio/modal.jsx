@@ -190,7 +190,8 @@ const TypeDropdownContent = ({ allTypes, currentType, onSelect, onCreateCustomTy
             <span className="flex-1">{t.label}</span>
             {currentType === t.id && <Icon name="check" size={12} style={{ color: 'var(--accent)' }} />}
           </button>
-          <div className="opacity-0 group-hover:opacity-100 flex items-center gap-0.5 mr-0.5 transition-opacity">
+          {/* Editar y borrar tipos: sólo quien configura el tablero. */}
+          {onUpdateCustomType && onDeleteCustomType && <div className="opacity-0 group-hover:opacity-100 flex items-center gap-0.5 mr-0.5 transition-opacity">
             <button
               onClick={() => setMode({ edit: t.id })}
               className="p-1 rounded hover:bg-[var(--surface-3)] text-[var(--text-muted)] hover:text-white"
@@ -205,19 +206,19 @@ const TypeDropdownContent = ({ allTypes, currentType, onSelect, onCreateCustomTy
             >
               <Icon name="trash" size={11} />
             </button>
-          </div>
+          </div>}
         </div>
       ))}
 
-      <div className="my-1 mx-1 hair-t" />
+      {onCreateCustomType && <div className="my-1 mx-1 hair-t" />}
 
-      <button
+      {onCreateCustomType && <button
         onClick={() => setMode('create')}
         className="w-full text-left px-2.5 py-1.5 rounded-md text-[12px] flex items-center gap-2 transition-colors hover:bg-[var(--surface-3)]"
         style={{ color: 'var(--text-muted)' }}
       >
         <Icon name="plus" size={12} /> Agregar tipo
-      </button>
+      </button>}
     </>
   );
 };
@@ -275,7 +276,7 @@ const PropRow = ({ icon, label, children }) => (
 );
 
 // ── Editable text ───────────────────────────────────────────────
-const InlineEdit = ({ value, onChange, placeholder, className = '', multiline = false, required = false }) => {
+const InlineEdit = ({ value, onChange, placeholder, className = '', multiline = false, required = false, readOnly = false }) => {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(value);
   useEffect(() => setDraft(value), [value]);
@@ -286,6 +287,15 @@ const InlineEdit = ({ value, onChange, placeholder, className = '', multiline = 
     if (required && !String(draft || '').trim()) { setDraft(value); return; }
     if (draft !== value) onChange(draft);
   };
+
+  // Sólo lectura (permisos del rango): se ve igual, sin poder editar.
+  if (readOnly) {
+    return (
+      <div className={`${className} rounded px-2 py-1 -mx-2`}>
+        {value || <span className="text-[var(--text-muted)]">{placeholder}</span>}
+      </div>
+    );
+  }
 
   if (editing) {
     return multiline ? (
@@ -628,7 +638,7 @@ const paquetesDeTarjeta = (project, paquetes = [], projects = []) => {
   return [...out.values()].sort((a, b) => a.nombre.localeCompare(b.nombre));
 };
 
-const ProjectModal = ({ project, onClose, onUpdate, onDelete, onSetWorkspaceVisibility, workspaces = [], activeWorkspaceId, onNavigate, projects = [], currentUserId, team = [], clients = [], onCreateClient, customTypes = [], kanbanColumns = [], onCreateCustomType, onUpdateCustomType, onDeleteCustomType, workspaceKind = 'personal', clientPortalToken = '', paquetes = [] }) => {
+const ProjectModal = ({ project, onClose, onUpdate, onDelete, onDevolverPuntos, onSetWorkspaceVisibility, workspaces = [], activeWorkspaceId, onNavigate, projects = [], currentUserId, team = [], clients = [], onCreateClient, customTypes = [], kanbanColumns = [], onCreateCustomType, onUpdateCustomType, onDeleteCustomType, workspaceKind = 'personal', clientPortalToken = '', paquetes = [] }) => {
   const collaborationEnabled = workspaceKind === 'team';
   // Lookup que prioriza el equipo real de Firestore sobre los datos seed
   const resolveUser = (id) => team.find(m => m.id === id) || getUser(id);
@@ -656,6 +666,7 @@ const ProjectModal = ({ project, onClose, onUpdate, onDelete, onSetWorkspaceVisi
   const muro = useMuro(project?.id);
   const editDvNameRef = useRef(null);
   const [confirmDel, setConfirmDel]       = useState(false);
+  const [confirmDev, setConfirmDev]       = useState(false);
   const [visibilityOpen, setVisibilityOpen] = useState(false);
   const [savingVisibility, setSavingVisibility] = useState(false);
   const [selectedWorkspaceIds, setSelectedWorkspaceIds] = useState(() =>
@@ -1014,13 +1025,19 @@ const ProjectModal = ({ project, onClose, onUpdate, onDelete, onSetWorkspaceVisi
                 </button>
               </div>
             )}
-            {confirmDel ? (
+            {confirmDev ? (
+              <div className="tf-confirmar ok">
+                <span>¿Devolver {LoopaModalidades.puntos(project).toLocaleString('es-HN')} puntos al cliente? La tarjeta se archiva.</span>
+                <button className="tf-btn primario" onClick={() => { setConfirmDev(false); onDevolverPuntos(project); }}>Devolver</button>
+                <button className="tf-btn" onClick={() => setConfirmDev(false)}>Cancelar</button>
+              </div>
+            ) : confirmDel ? (
               <div className="tf-confirmar">
                 <span>¿Eliminar la tarea?</span>
                 <button className="tf-btn peligro" onClick={() => { onDelete(project.id); onClose(); }}>Eliminar</button>
                 <button className="tf-btn" onClick={() => setConfirmDel(false)}>Cancelar</button>
               </div>
-            ) : (onDelete || (onSetWorkspaceVisibility && availableWorkspaces.length > 1)) && (
+            ) : (onDelete || onDevolverPuntos || (onSetWorkspaceVisibility && availableWorkspaces.length > 1)) && (
               <Dropdown
                 align="right"
                 width={230}
@@ -1031,6 +1048,11 @@ const ProjectModal = ({ project, onClose, onUpdate, onDelete, onSetWorkspaceVisi
                     {onSetWorkspaceVisibility && availableWorkspaces.length > 1 && (
                       <MenuItem onClick={() => { setVisibilityOpen(true); close(); }}>
                         <Icon name="layers" size={13} /><span>Mostrar en otros tableros…</span>
+                      </MenuItem>
+                    )}
+                    {onDevolverPuntos && (
+                      <MenuItem onClick={() => { setConfirmDev(true); close(); }}>
+                        <Icon name="coin" size={13} /><span>Devolver {LoopaModalidades.puntos(project).toLocaleString('es-HN')} puntos</span>
                       </MenuItem>
                     )}
                     {onDelete && (
@@ -1421,6 +1443,18 @@ const ProjectModal = ({ project, onClose, onUpdate, onDelete, onSetWorkspaceVisi
                   )}
                 </div>
 
+                {/* Origen (ADR-0005): de dónde viene la tarjeta y cómo se comporta. */}
+                {(() => {
+                  const m = modalidadDe(project);
+                  return (
+                    <div className="tf-prop" data-test="tarea-origen">
+                      <span className="tf-prop-k">Origen</span>
+                      <div className="tf-prop-v sin-borde" title={m.desc || undefined}>
+                        {m.label}{m.id === 'puntos' && <span className="tf-vacio"> · {LoopaModalidades.puntos(project).toLocaleString('es-HN')} puntos{project.modalidad?.nombre ? ` · ${project.modalidad.nombre}` : ''}</span>}
+                      </div>
+                    </div>
+                  );
+                })()}
                 {deVenta && window.FrameLoopa?.packageOf(project) && (
                   <div className="tf-prop">
                     <span className="tf-prop-k">Paquete</span>

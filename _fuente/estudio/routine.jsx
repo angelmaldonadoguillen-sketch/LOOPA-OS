@@ -4,7 +4,9 @@
 
 // enBarra: botón compacto en la barra de arriba de LOOPA (el panel abre hacia
 // abajo). Sin enBarra: el botón flotante de siempre, abajo a la derecha.
-const RoutineWidget = ({ workspaceId, enBarra = false }) => {
+// puedeEditar: cambiar las tareas de la rutina es configurar el tablero.
+// Tildarlas es de todos.
+const RoutineWidget = ({ workspaceId, enBarra = false, puedeEditar = true }) => {
   const { useState, useEffect, useRef, useMemo } = React;
 
   // ── Panel open/close ──────────────────────────────────────────
@@ -619,7 +621,7 @@ const RoutineWidget = ({ workspaceId, enBarra = false }) => {
                 <Icon name="check" size={12} strokeWidth={2.5} />
                 Listo
               </button>
-            ) : (
+            ) : puedeEditar && (
               <button
                 onClick={() => { setEditMode(true); setTimeout(() => addInputRef.current?.focus(), 80); }}
                 className="flex items-center gap-1.5 text-[12px] font-medium px-3 py-1.5 rounded-lg transition-colors text-[var(--text-muted)] hover:text-white hover:bg-[var(--surface-3)]"

@@ -17,7 +17,7 @@
 const PROYECTO = 'frame-studio-3a18f';
 const REGION = 'us-central1';
 // Lo que exporta functions/index.js (la prueba lo compara con el archivo).
-const CALLABLES_LOOPA = ['loopaCreateSale', 'loopaUpdateSale', 'loopaAddPayment', 'loopaRemovePayment', 'loopaSaveClient', 'loopaSaveService'];
+const CALLABLES_LOOPA = ['loopaCreateSale', 'loopaUpdateSale', 'loopaAddPayment', 'loopaRemovePayment', 'loopaSaveClient', 'loopaSaveService', 'loopaPointsInfo', 'loopaPointsAdjust', 'loopaPointsOrder', 'loopaPointsRefund', 'loopaPointsSchedule', 'loopaPointsReturn', 'loopaPortalPoints', 'loopaPortalOrder', 'loopaPortalCancel', 'loopaPointsCatalog'];
 const FUNCIONES_LOOPA = [...CALLABLES_LOOPA, 'loopaOnEventCreated', 'loopaSweepEvents'];
 // Un trigger de Firestore en us-central1 necesita la base en una de estas.
 const UBICACIONES_OK = ['nam5', 'us-central1'];

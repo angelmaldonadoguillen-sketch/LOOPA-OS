@@ -12,8 +12,10 @@ const venta = {
 };
 const manual = { id: 'p1', title: 'Sesión', clientId: 'c1', status: 'briefing', workspaceId: 'ws1' };
 
-// Los 10 campos de procedencia, iguales a provenanceKeys() de las reglas.
-assert.equal(L.PROVENANCE_KEYS.length, 10);
+// Los 11 campos de procedencia, iguales a provenanceKeys() de las reglas.
+assert.equal(L.PROVENANCE_KEYS.length, 11);
+// Una tarjeta por puntos duplicada o restaurada no arrastra su modalidad.
+assert.equal('modalidad' in L.withoutProvenance({ ...manual, modalidad: { tipo: 'puntos', puntos: 5 } }), false);
 assert.equal(L.isFromSale(venta), true);
 assert.equal(L.isFromSale(manual), false);
 assert.equal(L.isFromSale(null), false);

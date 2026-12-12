@@ -324,7 +324,7 @@ const MobileFiltersSheet = ({ state, dispatch, workspaces, activeWorkspaceId, on
 
 // ── Aplicación móvil ─────────────────────────────────────────────
 const MobileApp = ({ state, dispatch, authUser, workspaces, activeWorkspaceId,
-                     onQuickCreate, onSignOut, onRenameWorkspace, children }) => {
+                     onQuickCreate, onSignOut, onRenameWorkspace, puedeEditarRutina = true, children }) => {
   const columnas = state.kanbanColumns.length > 0 ? state.kanbanColumns : STATUSES;
   const tipos    = (state.customTypes.length > 0 ? state.customTypes : PROJECT_TYPES).map(themed);
 
@@ -543,14 +543,15 @@ const MobileApp = ({ state, dispatch, authUser, workspaces, activeWorkspaceId,
         >
           <Avatar user={me} size={40} />
         </button>
-        <button
+        {/* Crear tareas depende del rango (permiso «Crear tareas»). */}
+        {onQuickCreate && <button
           onClick={() => setQuickAdd(true)}
           className="w-14 h-14 rounded-full flex items-center justify-center"
           style={{ background: 'var(--accent)', color: 'var(--accent-on)', boxShadow: '0 8px 24px -6px rgba(0,0,0,.6)' }}
           aria-label="Nueva tarea"
         >
           <Icon name="plus" size={24} strokeWidth={2.5} />
-        </button>
+        </button>}
       </div>
 
       {/* ── Capas ── */}
@@ -560,7 +561,7 @@ const MobileApp = ({ state, dispatch, authUser, workspaces, activeWorkspaceId,
         </div>
       )}
 
-      {quickAdd && (
+      {quickAdd && onQuickCreate && (
         <QuickAddSheet
           tipos={tipos}
           statusId={columna.id}
@@ -600,7 +601,7 @@ const MobileApp = ({ state, dispatch, authUser, workspaces, activeWorkspaceId,
       {rutina && typeof RoutineWidget !== 'undefined' && (
         <div className="fixed inset-0 z-50 flex flex-col justify-end" style={{ background: 'rgba(0,0,0,.5)' }} onClick={() => setRutina(false)}>
           <div onClick={(e) => e.stopPropagation()} style={{ maxHeight: '80vh', overflowY: 'auto' }}>
-            <RoutineWidget workspaceId={activeWorkspaceId} />
+            <RoutineWidget workspaceId={activeWorkspaceId} puedeEditar={puedeEditarRutina} />
           </div>
         </div>
       )}

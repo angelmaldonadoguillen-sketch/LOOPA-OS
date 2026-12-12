@@ -767,9 +767,11 @@ test('Fase 4.2: un solo Clientes (ficha única con su parte comercial)', () => {
   const est = fs.readFileSync(path.join(ROOT, '_fuente', 'estudio', 'app.jsx'), 'utf8');
   // Clientes es siempre la ficha única (sin pestañas comercial/producción).
   assert.doesNotMatch(app, /clientes: \[\['comercial'/);
-  assert.match(app, /RUTAS_ESTUDIO\[route\] \|\| SECCION_ESTUDIO\[route\] \|\| \(route === 'clientes' \? 'clients'/);
-  // La parte comercial, sólo para quien vende.
-  assert.match(app, /const comercialClientes = useMemo\(\(\) => \{\s*if \(PROD_ON !== 'estudio' \|\| soloProduccion\) return null;/);
+  // Configuración de Producción, sólo con el permiso «Configurar el tablero».
+  assert.match(app, /RUTAS_ESTUDIO\[route\] \|\| \(route === 'config' && !configProduccion \? null : SECCION_ESTUDIO\[route\]\) \|\| \(route === 'clientes' \? 'clients'/);
+  // La parte comercial, sólo para quien vende (permiso «Ventas»).
+  assert.match(app, /const veVentasEnFicha = comercial\('ventas'\);/);
+  assert.match(app, /const comercialClientes = useMemo\(\(\) => \{\s*if \(PROD_ON !== 'estudio' \|\| !veVentasEnFicha\) return null;/);
   assert.match(app, /comercial=\{comercialClientes\}/);
   assert.match(est, /const App = \(\{ seccion = 'projects', filtro = 'all', barra = null, comercial = null \} = \{\}\) => \{/);
   assert.match(est, /comercial=\{comercial\}/);
@@ -795,15 +797,17 @@ test('Fase 4.6: el JSX se compila al armar; el navegador no baja Babel', () => {
   assert.ok(html.indexOf('// ── estudio: capa.js') > 0 && html.indexOf('// ── estudio: capa.js') < html.indexOf('// ── app.jsx ──'));
 });
 
-test('Experiencia 5: vista «Ventas» del tablero (una fila por producto vendido)', () => {
+test('Experiencia 5: vista «Por pedido» del tablero (una fila por pieza pedida o producto vendido)', () => {
   const build = fs.readFileSync(path.join(ROOT, '_fuente', 'build.js'), 'utf8');
   const est = fs.readFileSync(path.join(ROOT, '_fuente', 'estudio', 'app.jsx'), 'utf8');
   const vl = fs.readFileSync(path.join(ROOT, '_fuente', 'estudio', 'ventas-linea.jsx'), 'utf8');
   assert.match(build, /'views\.jsx', 'ventas-linea\.jsx', 'clients\.jsx'/);
-  assert.match(build, /\['frame\.css', 'ventas-linea\.css', 'muro\.css', 'ficha-cliente\.css', 'calendario\.css', 'tarea\.css', 'sistema\.css'\]/);
-  assert.match(est, /\{ id: 'ventas',\s+icon: 'layers',\s+label: 'Por venta' \}/);
+  assert.match(build, /\['frame\.css', 'ventas-linea\.css', 'muro\.css', 'ficha-cliente\.css', 'calendario\.css', 'tarea\.css', 'puntos-portal\.css', 'sistema\.css'\]/);
+  assert.match(est, /\{ id: 'ventas',\s+icon: 'layers',\s+label: 'Por pedido' \}/);
   assert.match(est, /state\.view === 'ventas'\s+&& <VentasView\s+projects=\{filtered\} columns=\{boardCols\}/);
-  // Agrupa sólo lo que viene de LOOPA, por venta y línea; hecha = columna de cierre.
+  // Con puntos (2026-12-10) agrupa por pedido y línea; las del sistema anterior, por venta y línea; hecha = columna de cierre.
+  assert.match(vl, /if \(m && m\.tipo === 'puntos' && m\.pedidoId && p\.sessionDate\)/);
+  assert.match(vl, /const key = `pedido\|\$\{m\.pedidoId\}\|/);
   assert.match(vl, /if \(p\.sourceSystem !== 'loopa' \|\| !p\.sourceSaleId \|\| !p\.sessionDate\) return;/);
   assert.match(vl, /const key = `\$\{p\.sourceSaleId\}\|\$\{linea\}`;/);
   assert.match(vl, /\.filter\(c => c\.isDone\)/);
@@ -815,10 +819,13 @@ test('Fase 4.4: Métricas y Configuración son una sola página (sin pestañas)'
   // No quedan pestañas comercial/producción.
   assert.doesNotMatch(app, /PESTANAS|subvista|<Pestanas/);
   assert.match(app, /const SECCION_ESTUDIO = \{ metricas: 'analytics', config: 'settings' \};/);
-  // Página junta sólo para quien vende; quien sólo produce ve su sección.
-  assert.match(app, /const juntas = !!seccionEstudio && !soloProduccion && !!SECCIONES_JUNTAS\[route\];/);
-  assert.match(app, /route === 'metricas' && \(!seccionEstudio \|\| juntas\) && <Metricas/);
-  assert.match(app, /route === 'config' && \(!seccionEstudio \|\| juntas\) && \(/);
+  // Página junta sólo para quien tiene la parte comercial de esa página
+  // (permisos «Métricas con montos» y «Configuración comercial»); quien sólo
+  // produce ve su sección.
+  assert.match(app, /const comercialEn = \{ metricas: comercial\('metricas'\), config: configComercial \};/);
+  assert.match(app, /const juntas = !!seccionEstudio && !!SECCIONES_JUNTAS\[route\] && !!comercialEn\[route\];/);
+  assert.match(app, /route === 'metricas' && comercial\('metricas'\) && \(!seccionEstudio \|\| juntas\) && <Metricas/);
+  assert.match(app, /route === 'config' && configComercial && \(!seccionEstudio \|\| juntas\) && \(/);
   assert.match(app, /seccionEstudio && !juntas && CABECERAS_ESTUDIO\[route\]/);
   // Producción va debajo de lo comercial y se desplaza con la página.
   assert.match(css, /\.content-juntas > \.seccion-junta \{ order: 2;/);

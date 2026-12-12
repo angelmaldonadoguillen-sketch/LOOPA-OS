@@ -93,3 +93,42 @@
   .fc-fila { grid-template-columns: 1fr; gap: 4px; padding: 8px 0; }
   .fc-filtro { padding: 5px 8px; }
 }
+
+/* Puntos (ADR-0005): saldo, movimientos y ajuste del Dueño. */
+.fc-mov { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; padding: 9px 12px; border-radius: 10px; background: var(--surface-3); font-size: 13px; }
+.fc-mov + .fc-mov { margin-top: 6px; }
+.fc-mov-que { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text); font-weight: 600; }
+.fc-mov-que small { color: var(--text-muted); font-size: 11px; font-weight: 400; margin-left: 6px; }
+.fc-mov-pts { font-weight: 700; text-align: right; }
+.fc-mov-pts.mas { color: var(--ok); }
+.fc-mov-pts.menos { color: var(--text-dim); }
+.fc-mov-fecha { grid-column: 1 / -1; font-size: 11px; color: var(--text-muted); }
+.fc-ajuste { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; padding: 12px; border-radius: 12px; background: var(--surface-3); }
+.fc-ajuste-fila { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.fc-ajuste-vence { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-dim); }
+.fc-ajuste-error { font-size: 12px; color: var(--danger); }
+.fc-input { padding: 7px 10px; border-radius: 8px; border: 0; background: rgba(255, 255, 255, 0.07); color: var(--text); font-size: 13px; }
+.fc-input:focus { outline: 2px solid var(--accent); outline-offset: 0; }
+.fc-seg { display: inline-flex; padding: 2px; gap: 2px; border-radius: 9px; background: rgba(255, 255, 255, 0.06); }
+.fc-seg button { padding: 5px 10px; border: 0; border-radius: 7px; background: transparent; color: var(--text-dim); font-size: 12px; font-weight: 600; cursor: pointer; }
+.fc-seg button.on { background: rgba(255, 255, 255, 0.14); color: var(--text); }
+.fc-cab-acciones { display: flex; gap: 6px; }
+.fc-cab-btn { padding: 5px 10px; border: 0; border-radius: 8px; background: rgba(255, 255, 255, 0.07); color: var(--text); font-size: 12px; font-weight: 600; cursor: pointer; }
+.fc-cab-btn:hover { filter: brightness(1.2); }
+.fc-cab-btn.primario { background: var(--accent); color: var(--accent-on); }
+.fc-pedido-cab { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: 13px; }
+.fc-pedido-cab span { font-size: 12px; color: var(--text-muted); }
+.fc-pedido-lista { display: flex; flex-direction: column; gap: 4px; max-height: 280px; overflow-y: auto; }
+.fc-pedido-fila { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 9px; background: rgba(255, 255, 255, 0.04); font-size: 13px; }
+.fc-pedido-fila.on { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.fc-pedido-nombre { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fc-pedido-nombre small { margin-left: 6px; color: var(--text-muted); font-size: 11px; }
+.fc-pedido-pts { color: var(--text-dim); font-size: 12px; }
+.fc-pedido-cant { display: inline-flex; align-items: center; gap: 6px; }
+.fc-pedido-cant b { min-width: 18px; text-align: center; font-weight: 600; }
+.fc-pedido-cant button { width: 24px; height: 24px; border: 0; border-radius: 7px; background: rgba(255, 255, 255, 0.08); color: var(--text); font-size: 14px; cursor: pointer; }
+.fc-pedido-cant button:disabled { opacity: .35; cursor: default; }
+.fc-pedido-total { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; align-items: baseline; padding-top: 4px; font-size: 13px; }
+.fc-pedido-total b { font-size: 16px; }
+.fc-pedido-total b.falta { color: var(--danger); }
+.fc-pedido-total small { grid-column: 1 / -1; text-align: right; color: var(--text-muted); font-size: 11px; }

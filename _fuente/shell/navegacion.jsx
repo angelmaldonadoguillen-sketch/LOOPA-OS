@@ -9,9 +9,9 @@
 
 // Producción primero (2026-11-18): el estudio produce más de lo que vende.
 const NAV_GRUPOS = [
-  { id: 'produccion', label: 'Producción', ids: ['produccion', 'mis-tareas', 'equipo', 'papelera'] },
+  { id: 'produccion', label: 'Producción', ids: ['produccion', 'pedidos', 'mis-tareas', 'equipo', 'papelera'] },
   { id: 'comercial', label: 'Comercial', ids: ['nueva', 'ventas', 'servicios', 'clientes', 'resultados'] },
-  { id: 'sistema', label: 'Sistema', ids: ['metricas', 'gastos', 'config'] },
+  { id: 'sistema', label: 'Sistema', ids: ['metricas', 'gastos', 'config', 'usuarios'] },
 ];
 const NAV_PRINCIPALES = ['produccion', 'mis-tareas', 'nueva', 'clientes'];
 
@@ -50,6 +50,7 @@ function NavAgrupada({ modules, route, onGo }) {
     <button key={m.id} className={`nav-item ${extra} ${route === m.id ? 'active' : ''}`} onClick={() => ir(m.id)} title={m.label} aria-current={route === m.id ? 'page' : undefined}>
       <Icon name={m.icon} size={15} />
       <span>{m.label}</span>
+      {m.badge > 0 && <span className="nav-badge tnum" aria-label={`${m.badge} por atender`}>{m.badge}</span>}
       <span className="nav-mobile-label">{m.label.split(' ')[0]}</span>
     </button>
   );

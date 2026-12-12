@@ -1,0 +1,74 @@
+/* ═══ Axioma · Pedidos con puntos (2026-12-10) ═══
+   Estética del sistema (shell/sistema.css): sin mayúsculas, rellenos suaves,
+   bordes casi invisibles. Colores en rgb() (el armado entibia algunos hex). */
+
+.pedidos .ped-sub { font-size: var(--fs-s); color: var(--muted); line-height: 1.5; }
+.pedidos .ped-dim { color: var(--muted); }
+.pedidos .ped-error {
+  margin: 10px 0; padding: 9px 12px; border-radius: 10px; font-size: var(--fs-s);
+  color: rgb(239, 120, 110); background: rgba(239, 120, 110, 0.12);
+}
+.ped-cuenta {
+  margin-left: 8px; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 999px;
+  color: rgb(202, 152, 73); background: rgba(202, 152, 73, 0.16);
+}
+
+/* Cola a la izquierda, el pedido abierto a la derecha. */
+.ped-grilla { display: grid; grid-template-columns: minmax(240px, 320px) 1fr; gap: 16px; align-items: start; margin-bottom: 20px; }
+@media (max-width: 900px) { .ped-grilla { grid-template-columns: 1fr; } }
+.ped-cola-lista { display: flex; flex-direction: column; gap: 4px; padding-top: 8px; padding-bottom: 8px; }
+.ped-item {
+  display: flex; flex-direction: column; gap: 3px; width: 100%; text-align: left; cursor: pointer;
+  padding: 10px 12px; border: 0; border-radius: 10px; background: transparent; color: var(--text); font: inherit;
+}
+.ped-item:hover { background: rgba(255, 255, 255, 0.04); }
+.ped-item.on { background: rgba(255, 255, 255, 0.07); }
+.ped-item-cliente { font-size: var(--fs-m); font-weight: 600; color: var(--text); }
+.ped-item-que { font-size: var(--fs-s); color: var(--muted); overflow-wrap: anywhere; }
+.ped-item-pie { display: flex; justify-content: space-between; gap: 8px; font-size: 11px; color: var(--muted); }
+
+/* El pedido abierto */
+.ped-lineas { display: flex; flex-direction: column; gap: 2px; margin-bottom: 12px; }
+.ped-linea { display: flex; justify-content: space-between; gap: 12px; padding: 6px 2px; font-size: var(--fs-m); }
+.ped-linea + .ped-linea { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.045); }
+.ped-x { color: var(--muted); }
+.ped-total { font-weight: 600; }
+.ped-nota {
+  display: flex; flex-direction: column; gap: 3px; margin-bottom: 14px; padding: 10px 12px; border-radius: 10px;
+  font-size: var(--fs-m); line-height: 1.5; background: rgba(255, 255, 255, 0.04); overflow-wrap: anywhere;
+}
+.ped-nota .ped-dim { font-size: 11px; }
+.ped-titulo { font-size: var(--fs-m); font-weight: 600; color: var(--text); }
+.ped-agenda-cab { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap; margin: 6px 0 10px; }
+.ped-agenda-cab > div { max-width: 52ch; }
+.ped-inicio { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--muted); }
+.ped-piezas { display: flex; flex-direction: column; gap: 4px; }
+.ped-pieza {
+  display: grid; grid-template-columns: 1fr auto 150px; align-items: center; gap: 10px;
+  padding: 6px 10px; border-radius: 9px; background: rgba(255, 255, 255, 0.03); font-size: var(--fs-m);
+}
+.ped-pieza.cambiada { background: rgba(202, 152, 73, 0.1); }
+.ped-pieza-nombre { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ped-pieza-dia { font-size: var(--fs-s); white-space: nowrap; }
+@media (max-width: 640px) { .ped-pieza { grid-template-columns: 1fr 140px; } .ped-pieza-dia { display: none; } }
+.ped-acciones { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+.ped-devolver { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; padding: 12px; border-radius: 12px; background: rgba(255, 255, 255, 0.04); }
+.ped-devolver textarea { width: 100%; resize: vertical; min-height: 60px; }
+.ped-devolver .ped-acciones { margin-top: 2px; }
+
+/* Historial */
+.ped-historial { margin-bottom: 20px; }
+.ped-fila { display: grid; grid-template-columns: 1fr auto auto; align-items: baseline; gap: 4px 14px; padding: 10px 2px; font-size: var(--fs-m); }
+.ped-fila + .ped-fila { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.045); }
+.ped-fila-que { min-width: 0; overflow-wrap: anywhere; }
+.ped-fila-fecha { grid-column: 1 / -1; font-size: var(--fs-s); }
+.ped-estado { font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 999px; white-space: nowrap; }
+.ped-estado.ok { color: rgb(110, 196, 140); background: rgba(110, 196, 140, 0.13); }
+.ped-estado.warn { color: rgb(202, 152, 73); background: rgba(202, 152, 73, 0.16); }
+.ped-estado.dim { color: var(--muted); background: rgba(255, 255, 255, 0.06); }
+
+/* El número de pedidos por agendar, en el menú. */
+.nav-badge {
+  margin-left: auto; min-width: 18px; padding: 1px 6px; border-radius: 999px; text-align: center;
+  font-size: 11px; font-weight: 600; line-height: 16px; color: var(--on-accent); background: var(--accent);
+}

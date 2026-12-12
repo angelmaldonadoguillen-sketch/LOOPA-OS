@@ -1,0 +1,47 @@
+/* ═══ Portal del cliente · Tus puntos (ADR-0005, 2026-12-10) ═══
+   Estética del sistema: sin mayúsculas, rellenos suaves, sin bordes duros.
+   Colores en rgb()/rgba() (el armado entibia algunos hex). */
+
+.pp-saldo { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.pp-repartir { padding: 10px 16px; font-size: 13px; border-radius: 10px; }
+.pp-aviso {
+  margin-top: 14px; padding: 10px 12px; border-radius: 10px; font-size: 13px; line-height: 1.45; color: var(--text);
+  background: color-mix(in srgb, var(--ok) 14%, transparent);
+}
+.pp-error { margin-top: 10px; }
+
+.pp-repartidor { display: flex; flex-direction: column; gap: 12px; margin-top: 18px; }
+.pp-items { display: flex; flex-direction: column; gap: 6px; }
+.pp-item {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 10px 12px; border-radius: 10px; background: rgba(255, 255, 255, 0.04);
+}
+.pp-item.on { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.pp-item-nombre { font-size: 14px; font-weight: 600; color: var(--text); }
+.pp-item-sub { font-size: 12px; color: var(--text-muted); margin-top: 2px; overflow-wrap: anywhere; }
+/* En el teléfono se toca con el dedo: botones de 32 px. */
+.pp-item .fc-pedido-cant { gap: 8px; flex: none; }
+.pp-item .fc-pedido-cant button { width: 32px; height: 32px; font-size: 16px; border-radius: 9px; }
+
+.pp-nota {
+  width: 100%; resize: vertical; min-height: 56px; padding: 10px 12px; border-radius: 10px;
+  border: 1px solid transparent; background: rgba(255, 255, 255, 0.05); color: var(--text); font: inherit; font-size: 13px;
+}
+.pp-nota:focus { outline: none; border-color: color-mix(in srgb, var(--accent) 50%, transparent); }
+.pp-total { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-size: 13px; color: var(--text-dim); }
+.pp-total b { font-size: 15px; color: var(--text); }
+.pp-total b.falta { color: var(--danger); }
+.pp-acciones { display: flex; gap: 8px; flex-wrap: wrap; }
+
+.pp-pedidos { margin-top: 22px; display: flex; flex-direction: column; gap: 6px; }
+.pp-pedido { padding: 10px 12px; border-radius: 10px; background: rgba(255, 255, 255, 0.04); }
+.pp-pedido-cab { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-size: 13px; }
+.pp-pedido-que { min-width: 0; color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
+.pp-pedido-pts { color: var(--text-dim); white-space: nowrap; }
+.pp-pedido-estado { font-size: 12px; color: var(--text-muted); margin-top: 3px; }
+.pp-pedido-nota { font-size: 12px; color: var(--text-dim); margin-top: 6px; line-height: 1.45; overflow-wrap: anywhere; }
+.pp-pedido-acciones { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; font-size: 12px; color: var(--text-dim); }
+.pp-link { background: none; border: 0; padding: 0; color: var(--accent); font-size: 12px; font-weight: 600; cursor: pointer; }
+.pp-link:hover { text-decoration: underline; }
+.pp-movs { margin-top: 18px; }
+.pp-movs .fc-mov { margin-top: 6px; }

@@ -41,9 +41,9 @@ const SALE_TASK = {
   sourceLineIds: ['l1'], sourceEventId: 'e1', idempotencyKey: 'k-1', clientVisible: false,
   sourceTemplateVersions: { 'SRV-1': 1 }, sourceWorkItems: ['w1'], integration: { generatedFingerprint: 'f1' },
 };
-// Los 10 campos de procedencia (provenanceKeys en el borrador).
+// Los 11 campos de procedencia (provenanceKeys en el borrador).
 const PROVENANCE = ['sourceSystem', 'sourceSaleId', 'sourceSaleNumber', 'sourceSaleStatus', 'sourceLineIds',
-  'sourceEventId', 'sourceTemplateVersions', 'sourceWorkItems', 'idempotencyKey', 'integration'];
+  'sourceEventId', 'sourceTemplateVersions', 'sourceWorkItems', 'idempotencyKey', 'integration', 'modalidad'];
 const MANUAL_TASK = {
   id: 'tManual', title: 'Ordenar archivo', client: 'LOOPA (interno)', status: 'briefing', sessionDate: '2026-11-19', deadline: '2026-11-21',
   checklist: [], workspaceId: 'ws1', workspaceIds: ['ws1'], viewerIds: ['u1', 'u2'],
@@ -53,18 +53,27 @@ const LEGACY_TASK = {
   checklist: [], workspaceId: 'ws1',
 };
 
+// Rangos (2026-12-10): los permisos de cada uno van copiados en su perfil.
+// Los usuarios de ejemplo de siempre tienen todos, así sus pruebas siguen
+// midiendo lo mismo que antes; las cuentas de las pruebas de rangos, lo suyo.
+const PERMISOS_IDS = ['crearTareas', 'borrarTareas', 'configTablero', 'clientes', 'portal', 'puntos', 'tableros', 'ventas', 'productos', 'resultados', 'metricas', 'gastos', 'configComercial'];
+const PERM = (ids) => Object.fromEntries(PERMISOS_IDS.map(id => [id, ids.includes(id)]));
+const CON_TODO = { rango: 'coordinador', permisos: PERM(PERMISOS_IDS) };
+const COLAB = PERM(['crearTareas']);
+const COORD = PERM(['crearTareas', 'borrarTareas', 'configTablero', 'clientes', 'portal', 'puntos', 'tableros']);
+
 async function seed() {
   await env.clearFirestore();
   await env.withSecurityRulesDisabled(async (ctx) => {
     const db = ctx.firestore();
     const put = (c, id, d) => fsMod.setDoc(fsMod.doc(db, c, id), d);
-    await put('frame_users', 'u1', { status: 'active', name: 'Comercial' });
-    await put('frame_users', 'u2', { status: 'active', name: 'Producción' });
-    await put('frame_users', 'u3', { status: 'active', name: 'Otro tablero' });
+    await put('frame_users', 'u1', { status: 'active', name: 'Comercial', ...CON_TODO });
+    await put('frame_users', 'u2', { status: 'active', name: 'Producción', ...CON_TODO });
+    await put('frame_users', 'u3', { status: 'active', name: 'Otro tablero', ...CON_TODO });
     await put('frame_users', 'adm', { status: 'active', platformAdmin: true });
     await put('frame_users', 'pend', { status: 'pending' });
     await put('frame_users', 'rej', { status: 'rejected' });
-    await put('frame_users', 'u5', { status: 'active', name: 'En los dos tableros' });
+    await put('frame_users', 'u5', { status: 'active', name: 'En los dos tableros', ...CON_TODO });
     await put('frame_workspaces', 'ws1', { name: 'LOOPA · Producción', ownerId: 'u1', memberIds: ['u1', 'u2', 'pend', 'u5'] });
     await put('frame_workspaces', 'ws2', { name: 'Otro', ownerId: 'u3', memberIds: ['u3', 'u5'] });
     await put('frame_clients', 'c1', { id: 'c1', name: 'Café Aurora', workspaceId: 'ws1' });
@@ -179,7 +188,7 @@ test('tarea de una venta: el equipo la trabaja, pero no toca procedencia, entreg
   await no(fsMod.updateDoc(t, { deadline: '2026-11-25', sessionDate: '2026-11-25' }), 'si trabajo y entrega eran distintas, no se junta');
   for (const k of PROVENANCE) {
     await no(fsMod.updateDoc(t, { [k]: 'x' }), `procedencia ${k}`);
-    await no(fsMod.updateDoc(t, { [k]: fsMod.deleteField() }), `quitar ${k}`);
+    if (k in SALE_TASK) await no(fsMod.updateDoc(t, { [k]: fsMod.deleteField() }), `quitar ${k}`);
   }
   await no(fsMod.updateDoc(t, { 'integration.generatedFingerprint': 'otra' }), 'ni por ruta anidada');
   await no(fsMod.updateDoc(t, { id: 'otro' }), 'el campo id no cambia');
@@ -465,4 +474,160 @@ test('tanda 3.8: gastos y configuración comercial, sólo el equipo comercial', 
   await no(fsMod.setDoc(cfg('u1'), { migration: { hash: 'x' } }, { merge: true }), 'configuración: la marca de migración no cambia');
   await no(fsMod.setDoc(cfg('u2'), { categorias: [] }, { merge: true }), 'producción no edita la configuración comercial');
   await no(fsMod.deleteDoc(cfg('adm')), 'la configuración no se borra');
+});
+
+// ── Rangos y permisos (2026-12-10) ─────────────────────────────────────
+// Pedido de Ángel: todos trabajan las tarjetas (checklist, estado,
+// producción, entrega); borrar tarjetas, configurar el tablero, las fichas,
+// los tableros y lo comercial dependen del rango.
+const EQUIPO_R = ['coord', 'colab', 'viejo', 'papelera', 'portalista'];
+async function sembrarRangos() {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    const put = (c, id, d) => fsMod.setDoc(fsMod.doc(db, c, id), d);
+    await put('frame_users', 'colab', { status: 'active', name: 'Colaboradora', rango: 'colaborador', permisos: COLAB });
+    await put('frame_users', 'coord', { status: 'active', name: 'Coordinador', rango: 'coordinador', permisos: COORD });
+    await put('frame_users', 'viejo', { status: 'active', name: 'Cuenta de antes de los rangos' });
+    await put('frame_users', 'papelera', { status: 'active', name: 'Sólo papelera', rango: 'coordinador', permisos: PERM(['borrarTareas']) });
+    await put('frame_users', 'portalista', { status: 'active', name: 'Sólo portal', rango: 'comercial', permisos: PERM(['portal']) });
+    await put('frame_users', 'vend', { status: 'active', name: 'Vende y ve resultados', rango: 'comercial', permisos: PERM(['ventas', 'resultados']) });
+    await put('frame_users', 'vend2', { status: 'active', name: 'Vende y lleva gastos', rango: 'comercial', permisos: PERM(['ventas', 'gastos']) });
+    await put('loopa_config', 'access', { commercialUids: ['u1', 'pend', 'rej', 'vend', 'vend2'] });
+    await put('frame_workspaces', 'wsR', { name: 'Equipo', kind: 'team', ownerId: 'coord', memberIds: EQUIPO_R });
+    await put('frame_workspaces', 'wsC', { name: 'De la colaboradora', kind: 'team', ownerId: 'colab', memberIds: ['colab'] });
+    await put('frame_workspaces', 'wsP', { name: 'Mi tablero', kind: 'personal', ownerId: 'colab', memberIds: ['colab'] });
+    await put('frame_projects', 'tR', { ...MANUAL_TASK, id: 'tR', workspaceId: 'wsR', workspaceIds: ['wsR'], viewerIds: EQUIPO_R });
+    await put('frame_trash', 'tBorrada', { ...MANUAL_TASK, id: 'tBorrada', workspaceId: 'wsR', workspaceIds: ['wsR'], viewerIds: EQUIPO_R, deletedAt: '2026-12-09T10:00:00.000Z' });
+    await put('frame_workspaces/wsR/config', 'kanban_columns', { columns: [{ id: 'briefing', label: 'Brief' }] });
+    await put('frame_workspaces/wsR/config', 'daily_routine', { tasks: [{ id: 'r1', text: 'Responder mensajes' }], today: { date: '2026-12-10', checks: {} }, history: [], config: { carryOver: false } });
+    await put('frame_workspaces/wsP/config', 'display_settings', { previewFields: { client: true } });
+    await put('frame_clients', 'cR', { id: 'cR', name: 'Cliente del equipo', workspaceId: 'wsR' });
+  });
+}
+const nuevaR = (id) => ({ title: 'Nueva', status: 'briefing', checklist: [], workspaceId: 'wsR', workspaceIds: ['wsR'], viewerIds: EQUIPO_R, id });
+
+test('rangos: todos trabajan las tarjetas; crear y borrar según el permiso', { skip }, async () => {
+  await sembrarRangos();
+  const tarea = (uid) => ref(as(uid), 'frame_projects', 'tR');
+  for (const uid of ['colab', 'viejo', 'portalista']) {
+    await ok(fsMod.updateDoc(tarea(uid), { checklist: [{ id: 'k1', text: 'Grabar', done: true }], status: 'producing' }), `${uid} trabaja la tarjeta (checklist y estado)`);
+  }
+  await ok(fsMod.updateDoc(tarea('colab'), { status: 'delivered' }), 'y la entrega');
+  // Crear: Colaborador y cuenta sin rango (tabla inicial) sí; sin el permiso, no.
+  await ok(fsMod.setDoc(ref(as('colab'), 'frame_projects', 'tC1'), nuevaR('tC1')), 'colaborador crea');
+  await ok(fsMod.setDoc(ref(as('viejo'), 'frame_projects', 'tC2'), nuevaR('tC2')), 'cuenta sin rango crea');
+  await no(fsMod.setDoc(ref(as('portalista'), 'frame_projects', 'tC3'), nuevaR('tC3')), 'sin «Crear tareas» no crea');
+  // Borrar: sólo con «Borrar tarjetas», y la papelera igual.
+  await no(fsMod.deleteDoc(tarea('colab')), 'colaborador no borra');
+  await no(fsMod.deleteDoc(tarea('viejo')), 'cuenta sin rango no borra');
+  await no(fsMod.setDoc(ref(as('colab'), 'frame_trash', 'tR'), { ...nuevaR('tR'), deletedAt: '2026-12-10T10:00:00.000Z' }), 'colaborador no manda a la papelera');
+  const dbc = as('coord');
+  const lote = fsMod.writeBatch(dbc);
+  lote.set(fsMod.doc(dbc, 'frame_trash', 'tR'), { ...nuevaR('tR'), deletedAt: '2026-12-10T10:00:00.000Z' });
+  lote.delete(fsMod.doc(dbc, 'frame_projects', 'tR'));
+  await ok(lote.commit(), 'coordinador la manda a la papelera (lote de la app)');
+  await no(fsMod.deleteDoc(ref(as('colab'), 'frame_trash', 'tR')), 'colaborador no vacía la papelera');
+  // Restaurar vuelve con su id: alcanza con «Borrar tarjetas», sin «Crear tareas».
+  const dbp = as('papelera');
+  const vuelta = fsMod.writeBatch(dbp);
+  vuelta.set(fsMod.doc(dbp, 'frame_projects', 'tBorrada'), nuevaR('tBorrada'));
+  vuelta.delete(fsMod.doc(dbp, 'frame_trash', 'tBorrada'));
+  await ok(vuelta.commit(), 'restaurar de la papelera');
+  await no(fsMod.setDoc(ref(as('papelera'), 'frame_projects', 'tC4'), nuevaR('tC4')), 'pero no crea una tarea nueva');
+  await ok(fsMod.deleteDoc(ref(as('coord'), 'frame_trash', 'tR')), 'coordinador vacía la papelera');
+});
+
+test('rangos: configuración del tablero, rutina, fichas y tableros según el permiso', { skip }, async () => {
+  await sembrarRangos();
+  const cfg = (uid, d, ws = 'wsR') => ref(as(uid), `frame_workspaces/${ws}/config`, d);
+  await no(fsMod.setDoc(cfg('colab', 'kanban_columns'), { columns: [] }), 'colaborador no cambia las columnas');
+  await ok(fsMod.setDoc(cfg('coord', 'kanban_columns'), { columns: [{ id: 'x', label: 'X' }] }), 'coordinador sí');
+  await ok(fsMod.setDoc(cfg('colab', 'project_types'), { types: [] }), 'sembrar la primera vez es de cualquier miembro');
+  await no(fsMod.setDoc(cfg('colab', 'project_types'), { types: [{ id: 'x' }] }), 'después, cambiarla no');
+  await ok(fsMod.updateDoc(cfg('colab', 'daily_routine'), { 'today.checks': { r1: true } }), 'tildar la rutina es de todos');
+  await ok(fsMod.updateDoc(cfg('viejo', 'daily_routine'), { today: { date: '2026-12-11', checks: {}, debt: {} }, history: [{ date: '2026-12-10', completed: 1, total: 1 }] }), 'el reinicio del día también');
+  await no(fsMod.updateDoc(cfg('colab', 'daily_routine'), { tasks: [] }), 'cambiar sus tareas, no');
+  await no(fsMod.updateDoc(cfg('colab', 'daily_routine'), { 'config.carryOver': true }), 'ni el arrastre');
+  await ok(fsMod.updateDoc(cfg('coord', 'daily_routine'), { tasks: [] }), 'coordinador edita la rutina');
+  await ok(fsMod.updateDoc(cfg('colab', 'display_settings', 'wsP'), { previewFields: { client: false } }), 'su tablero personal lo configura cualquiera');
+  await no(fsMod.deleteDoc(cfg('colab', 'kanban_columns')), 'colaborador no borra la configuración');
+  // Fichas de cliente.
+  const ficha = (uid) => ref(as(uid), 'frame_clients', 'cR');
+  await no(fsMod.updateDoc(ficha('colab'), { name: 'Otro nombre' }), 'colaborador no edita fichas');
+  await no(fsMod.setDoc(ref(as('colab'), 'frame_clients', 'cN'), { id: 'cN', name: 'Nuevo', workspaceId: 'wsR' }), 'ni las crea');
+  await no(fsMod.deleteDoc(ficha('colab')), 'ni las borra');
+  await ok(fsMod.updateDoc(ficha('coord'), { name: 'Cliente renombrado' }), 'coordinador edita');
+  await ok(fsMod.setDoc(ref(as('coord'), 'frame_clients', 'cN'), { id: 'cN', name: 'Nuevo', workspaceId: 'wsR' }), 'y crea');
+  await ok(fsMod.updateDoc(ficha('portalista'), { portalToken: 'p'.repeat(48), portalPublished: true }), 'con «Portal» se publica el portal');
+  await no(fsMod.updateDoc(ficha('portalista'), { name: 'Otro' }), 'pero no se edita la ficha');
+  // Tableros de equipo e invitaciones.
+  await no(fsMod.setDoc(ref(as('colab'), 'frame_workspaces', 'wsN'), { name: 'Nuevo', kind: 'team', ownerId: 'colab', memberIds: ['colab'] }), 'colaborador no crea tableros de equipo');
+  await ok(fsMod.setDoc(ref(as('colab'), 'frame_workspaces', 'wsP2'), { name: 'Mío', kind: 'personal', ownerId: 'colab', memberIds: ['colab'] }), 'el personal sí');
+  await ok(fsMod.setDoc(ref(as('coord'), 'frame_workspaces', 'wsN2'), { name: 'Equipo nuevo', kind: 'team', ownerId: 'coord', memberIds: ['coord'] }), 'coordinador crea uno de equipo');
+  const invitar = (uid, ws) => fsMod.setDoc(ref(as(uid), 'frame_invites', `${ws}__nueva@demo.test`), { workspaceId: ws, email: 'nueva@demo.test', workspaceName: 'X' });
+  await no(invitar('colab', 'wsC'), 'sin «Tableros e invitaciones» no invita, ni a su propio tablero');
+  await ok(invitar('coord', 'wsR'), 'coordinador invita');
+});
+
+test('rangos: el rango y los permisos los pone sólo el Dueño', { skip }, async () => {
+  await sembrarRangos();
+  const yo = ref(as('colab'), 'frame_users', 'colab');
+  await ok(fsMod.updateDoc(yo, { name: 'Colaboradora Ana' }), 'cada uno edita sus datos');
+  await no(fsMod.updateDoc(yo, { 'permisos.borrarTareas': true }), 'nadie se da permisos');
+  await no(fsMod.updateDoc(yo, { rango: 'coordinador' }), 'ni se cambia el rango');
+  await no(fsMod.updateDoc(yo, { permisos: fsMod.deleteField() }), 'ni se borra la copia para volver a la tabla inicial');
+  await no(fsMod.updateDoc(ref(as('viejo'), 'frame_users', 'viejo'), { permisos: COORD }), 'una cuenta sin copia tampoco se la inventa');
+  await no(fsMod.setDoc(ref(as('nuevo'), 'frame_users', 'nuevo'), { status: 'pending', name: 'Nuevo', rango: 'coordinador' }), 'el alta no trae rango');
+  await ok(fsMod.setDoc(ref(as('nuevo'), 'frame_users', 'nuevo'), { status: 'pending', name: 'Nuevo' }), 'el alta normal sigue igual');
+  await ok(fsMod.updateDoc(ref(as('adm'), 'frame_users', 'colab'), { rango: 'coordinador', permisos: COORD }), 'el Dueño cambia el rango');
+  const tabla = { comercial: PERM(['crearTareas', 'clientes', 'portal', 'ventas', 'resultados', 'metricas']), coordinador: COORD, colaborador: COLAB };
+  const rangos = (uid) => ref(as(uid), 'loopa_config', 'rangos');
+  await ok(fsMod.setDoc(rangos('adm'), { tabla, updatedAt: fsMod.serverTimestamp(), updatedBy: 'adm' }), 'el Dueño guarda la tabla');
+  await no(fsMod.setDoc(rangos('adm'), { tabla, extra: 1, updatedAt: fsMod.serverTimestamp(), updatedBy: 'adm' }), 'tabla: forma cerrada');
+  await no(fsMod.setDoc(rangos('adm'), { tabla: { ...tabla, dueno: COORD }, updatedAt: fsMod.serverTimestamp(), updatedBy: 'adm' }), 'el Dueño no va en la tabla');
+  await no(fsMod.setDoc(rangos('adm'), { tabla, updatedAt: fsMod.serverTimestamp(), updatedBy: 'otro' }), 'firma como otro');
+  await no(fsMod.getDoc(rangos('coord')), 'sólo el Dueño la lee');
+  await no(fsMod.setDoc(rangos('coord'), { tabla, updatedAt: fsMod.serverTimestamp(), updatedBy: 'coord' }), 'y la escribe');
+});
+
+test('rangos: gastos y resultados piden su permiso, además de ser del equipo comercial', { skip }, async () => {
+  await sembrarRangos();
+  const g = (uid) => ref(as(uid), 'loopa_expenses', 'GV-1');
+  await ok(fsMod.getDoc(g('vend')), 'lee gastos (se leen junto con la configuración comercial)');
+  await no(fsMod.updateDoc(g('vend'), { monto: 600 }), 'sin «Gastos» no los cambia');
+  await no(fsMod.deleteDoc(g('vend')), 'ni los borra');
+  await ok(fsMod.updateDoc(g('vend2'), { monto: 600 }), 'con «Gastos» sí');
+  const r = (uid) => ref(as(uid), 'loopa_results', 'c1_2026-10');
+  const mes = (uid) => ({ id: 'c1_2026-10', clientId: 'c1', mes: '2026-10', redes: { meta_ads: { inversion: 300 } }, updatedAt: fsMod.serverTimestamp(), updatedBy: uid });
+  await ok(fsMod.setDoc(r('vend'), mes('vend')), 'con «Resultados» carga un mes');
+  await ok(fsMod.getDoc(r('vend')), 'y lo ve');
+  await no(fsMod.getDoc(r('vend2')), 'sin «Resultados» no los ve');
+  await no(fsMod.setDoc(r('vend2'), mes('vend2')), 'ni los carga');
+  await no(fsMod.getDoc(r('coord')), 'ni quien no es del equipo comercial');
+});
+
+test('puntos (ADR-0005): el saldo lo ven quien vende o gasta puntos y lo escribe sólo el servidor; la tarjeta por puntos se trabaja pero no se borra', { skip }, async () => {
+  await sembrarRangos();
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await fsMod.setDoc(fsMod.doc(db, 'loopa_points', 'cR'), { clientId: 'cR', saldo: 100, lotes: [], version: 1 });
+    await fsMod.setDoc(fsMod.doc(db, 'loopa_point_moves', 'm1'), { id: 'm1', clientId: 'cR', tipo: 'compra', puntos: 100, saldo: 100 });
+    await fsMod.setDoc(fsMod.doc(db, 'frame_projects', 'tPts'), { ...MANUAL_TASK, id: 'tPts', workspaceId: 'wsR', workspaceIds: ['wsR'], viewerIds: EQUIPO_R,
+      modalidad: { tipo: 'puntos', pedidoId: 'p1', puntos: 20 } });
+  });
+  await ok(fsMod.getDoc(ref(as('coord'), 'loopa_points', 'cR')), 'quien gasta puntos ve el saldo');
+  await ok(fsMod.getDoc(ref(as('u1'), 'loopa_points', 'cR')), 'el equipo comercial también');
+  await no(fsMod.getDoc(ref(as('colab'), 'loopa_points', 'cR')), 'la colaboradora no');
+  await ok(fsMod.getDocs(fsMod.query(fsMod.collection(as('coord'), 'loopa_point_moves'), fsMod.where('clientId', '==', 'cR'))), 'los movimientos');
+  await no(fsMod.getDocs(fsMod.query(fsMod.collection(as('colab'), 'loopa_point_moves'), fsMod.where('clientId', '==', 'cR'))), 'la colaboradora no ve movimientos');
+  await no(fsMod.getDoc(ref(as('coord'), 'loopa_services', 'SRV-1')), 'el catálogo trae precios: lo pide al servidor (sólo nombres y puntos)');
+  await no(fsMod.setDoc(ref(as('coord'), 'loopa_points', 'cR'), { clientId: 'cR', saldo: 999 }), 'nadie escribe el saldo desde la app');
+  await no(fsMod.setDoc(ref(as('adm'), 'loopa_point_moves', 'm2'), { id: 'm2', clientId: 'cR', tipo: 'ajuste', puntos: 5 }), 'ni el Dueño: va por el servidor');
+  await no(fsMod.setDoc(ref(as('adm'), 'loopa_point_orders', 'o1'), { id: 'o1', clientId: 'cR' }), 'los pedidos tampoco');
+  const t = (uid) => ref(as(uid), 'frame_projects', 'tPts');
+  await ok(fsMod.updateDoc(t('colab'), { status: 'producing', checklist: [{ id: 'k1', text: 'Grabar', done: true }] }), 'se trabaja como cualquier tarjeta');
+  await no(fsMod.updateDoc(t('coord'), { 'modalidad.puntos': 1 }), 'la modalidad no se toca');
+  await no(fsMod.updateDoc(t('coord'), { modalidad: fsMod.deleteField() }), 'ni se quita');
+  await no(fsMod.deleteDoc(t('coord')), 'con «Borrar tarjetas» igual no se borra');
+  await ok(fsMod.updateDoc(t('coord'), { status: 'archived' }), 'se archiva');
 });

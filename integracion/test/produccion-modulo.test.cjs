@@ -18,8 +18,8 @@ test('el build incluye los módulos de Producción antes de app.jsx', () => {
   const build = read('_fuente/build.js');
   // Tanda 3.3: los módulos de datos de la fusión van primero.
   // Etapa «experiencia»: la ficha del producto (la misma lógica que el servidor) va primero.
-  assert.match(build, /const MODULES = \['\.\.\/functions\/production-plan\/ficha\.js', 'datos\/fusion\.js', 'datos\/fuente\.js', 'produccion\/nucleo\.js', 'produccion\/datos-reales\.js', 'produccion\/calendario\.jsx', 'produccion\/tablero\.jsx', 'produccion\/resumen\.jsx', 'produccion\/cliente\.jsx', 'shell\/navegacion\.jsx', 'catalogo\/ficha\.jsx', 'datos\/resultados\.js', 'resultados\/resultados\.jsx'\]/);
-  assert.match(build, /const MODULE_CSS = \['produccion\/produccion\.css', 'shell\/navegacion\.css', 'catalogo\/ficha\.css', 'resultados\/resultados\.css', 'shell\/sistema\.css'\]/);
+  assert.match(build, /const MODULES = \['\.\.\/functions\/production-plan\/ficha\.js', '\.\.\/functions\/production-plan\/puntos\.js', '\.\.\/functions\/production-plan\/modalidades\.js', 'datos\/fusion\.js', 'datos\/fuente\.js', 'produccion\/nucleo\.js', 'produccion\/datos-reales\.js', 'produccion\/calendario\.jsx', 'produccion\/tablero\.jsx', 'produccion\/resumen\.jsx', 'produccion\/cliente\.jsx', 'shell\/navegacion\.jsx', 'catalogo\/ficha\.jsx', 'datos\/resultados\.js', 'resultados\/resultados\.jsx', 'datos\/permisos\.js', 'usuarios\/usuarios\.jsx', 'portal\/compartir\.jsx', 'pedidos\/pedidos\.jsx'\]/);
+  assert.match(build, /const MODULE_CSS = \['produccion\/produccion\.css', 'shell\/navegacion\.css', 'catalogo\/ficha\.css', 'resultados\/resultados\.css', 'usuarios\/usuarios\.css', 'pedidos\/pedidos\.css', 'portal\/compartir\.css', 'shell\/sistema\.css'\]/);
   const html = read('index.html');
   // index.html lleva el JS ya compilado (fase 4.6): se busca sin depender de espacios.
   const iNucleo = html.search(/const LoopaProduccion\s*=\s*\(?function/);
@@ -227,7 +227,8 @@ test('paquete abierto: el editor lo ofrece y la tarjeta se marca con él', () =>
   assert.match(estudio, /paquetes=\{comercial\?\.paquetes \|\| \[\]\}/);
   assert.match(modal, /tf-prop-k">Paquete</);
   assert.match(modal, /!deVenta && \(opcionesPaquete\.length > 0/, 'una tarjeta de venta no se marca a mano');
-  assert.match(views, /window\.FrameLoopa\?\.packageOf\(project\) && \(/, 'la tarjeta del tablero muestra el paquete (también las de una venta de paquete)');
+  assert.match(views, /const paquete = window\.FrameLoopa\?\.packageOf\(project\);/, 'la tarjeta del tablero muestra el paquete (también las de una venta de paquete)');
+  assert.equal((views.match(/<OrigenChips project=\{project\}/g) || []).length, 3, 'en la tarjeta, la lista y el calendario (ADR-0005: con su origen)');
   // La función de opciones: del cliente de la tarjeta, o ya usados en otras tarjetas.
   const src = modal.slice(modal.indexOf('const paquetesDeTarjeta'), modal.indexOf('const ProjectModal'));
   const paquetesDeTarjeta = new Function(`${src}; return paquetesDeTarjeta;`)();

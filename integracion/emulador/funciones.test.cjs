@@ -308,3 +308,73 @@ test('Producción: alguien del tablero que NO es comercial usa Producción, pero
   const ventas = await fb.fs.getDocs(fb.fs.collection(s.db, 'loopa_sales')).then(() => 'ok', e => e.code);
   assert.equal(ventas, 'permission-denied', 'las ventas siguen siendo del equipo comercial');
 });
+
+// ── Pedidos con puntos del portal (ADR-0005, 2026-12-10) ──────────
+// Con Firestore de verdad: el cliente sin sesión (sólo el enlace) aparta
+// puntos, el aviso llega a quien agenda, la bandeja se lee bajo las reglas,
+// y el equipo agenda o devuelve. La lógica fina está probada en memoria
+// (integracion/test/servidor.test.cjs); acá, el cableado.
+test('pedidos del portal: sin sesión se envía y cancela; el equipo agenda o devuelve', { skip }, async (t) => {
+  const { DUENO } = require('./siembra.cjs');
+  await preparar();
+  const dueno = await sesion(DUENO);
+  const otro = await sesion(OTRO);
+  const anon = await sesion(null);
+  t.after(() => Promise.all([dueno.cerrar(), otro.cerrar(), anon.cerrar()]));
+  const fn = (s) => (n, data) => fb.fns.httpsCallable(fb.fns.getFunctions(s.app, 'us-central1'), n)(data).then(r => r.data);
+  const equipo = fn(dueno);
+  const cliente = fn(anon);
+  const TOKEN = 'e0'.repeat(24);
+  const CLIENTE = 'fc-mig-aurora';
+  const REEL = 'SRV-I-PTS-REEL';
+  const POST = 'SRV-I-PTS-POST';
+
+  await adb.doc(`frame_client_portals/${TOKEN}`).set({ clientId: CLIENTE, workspaceId: 'ws-loopa-produccion', clientName: 'Café Aurora', published: true, tasks: [] });
+  // Como la app al publicar el portal: el token también queda en la ficha del cliente.
+  await adb.doc(`frame_clients/${CLIENTE}`).set({ portalToken: TOKEN, portalPublished: true }, { merge: true });
+  for (const [id, nombre, item] of [[REEL, 'Reel', { tipo: 'video', dias: 3, puntos: 10, proceso: [{ id: 'g', texto: 'Grabar' }] }], [POST, 'Post', { tipo: 'photo', dias: 2, puntos: 3, proceso: [{ id: 'd', texto: 'Diseño' }] }]]) {
+    await equipo('loopaSaveService', { service: { id, clase: 'item', nombre, modelo: 'unitario', precio: 0, item } });
+  }
+  await equipo('loopaPointsAdjust', { clientId: CLIENTE, puntos: 60, nota: 'Saldo inicial', opId: uuid(), vigenciaDias: 30 });
+
+  // El cliente ve su saldo y los ítems con puntos.
+  const info = await cliente('loopaPortalPoints', { token: TOKEN });
+  assert.equal(info.disponible, 60);
+  assert.deepEqual(info.items.filter(i => [REEL, POST].includes(i.id)).map(i => [i.nombre, i.puntos]), [['Post', 3], ['Reel', 10]]);
+  await assert.rejects(cliente('loopaPortalPoints', { token: 'f'.repeat(48) }), /no está disponible/);
+
+  // Envía tres pedidos: cada uno aparta sus puntos.
+  const p1 = await cliente('loopaPortalOrder', { token: TOKEN, opId: uuid(), lineas: [{ serviceId: REEL, cantidad: 2 }], nota: 'De la moto roja' });
+  const p2 = await cliente('loopaPortalOrder', { token: TOKEN, opId: uuid(), lineas: [{ serviceId: POST, cantidad: 2 }] });
+  const p3 = await cliente('loopaPortalOrder', { token: TOKEN, opId: uuid(), lineas: [{ serviceId: POST, cantidad: 1 }] });
+  assert.deepEqual([p1.puntos, p2.puntos, p3.puntos, p3.saldo], [20, 6, 3, 31]);
+
+  // El aviso le llega al Dueño, no al colaborador.
+  const aviso = await adb.doc(`frame_notifications/${DUENO.uid}/items/pedido-${p1.pedidoId}`).get();
+  assert.ok(aviso.exists && aviso.data().type === 'pedido' && aviso.data().read === false);
+  assert.equal((await adb.doc(`frame_notifications/${OTRO.uid}/items/pedido-${p1.pedidoId}`).get()).exists, false);
+
+  // La bandeja: el Dueño lista los pendientes bajo las reglas; el colaborador no.
+  const pendientes = async (s) => (await fb.fs.getDocs(fb.fs.query(fb.fs.collection(s.db, 'loopa_point_orders'), fb.fs.where('estado', '==', 'enviado')))).docs.map(d => d.id);
+  assert.deepEqual((await pendientes(dueno)).sort(), [p1.pedidoId, p2.pedidoId, p3.pedidoId].sort());
+  await assert.rejects(pendientes(otro), /permission|insufficient/i);
+
+  // Cancela uno; el equipo devuelve otro con nota y agenda el tercero.
+  assert.equal((await cliente('loopaPortalCancel', { token: TOKEN, pedidoId: p3.pedidoId })).puntos, 3);
+  await assert.rejects(fn(otro)('loopaPointsReturn', { pedidoId: p2.pedidoId, nota: 'x' }), /no gasta puntos/);
+  assert.equal((await equipo('loopaPointsReturn', { pedidoId: p2.pedidoId, nota: 'Los posts van en enero' })).puntos, 6);
+  const ag = await equipo('loopaPointsSchedule', { pedidoId: p1.pedidoId });
+  assert.equal(ag.tarjetas, 2);
+  const tarjetas = (await adb.collection('frame_projects').where('modalidad.pedidoId', '==', p1.pedidoId).get()).docs.map(d => d.data());
+  assert.equal(tarjetas.length, 2);
+  assert.ok(tarjetas.every(x => x.clientVisible === true && x.clientId === CLIENTE && x.modalidad.origen === 'portal'));
+
+  // Lo que ve el cliente al final.
+  const fin = await cliente('loopaPortalPoints', { token: TOKEN });
+  assert.equal(fin.disponible, 40);
+  const estado = Object.fromEntries(fin.pedidos.map(p => [p.id, p]));
+  assert.equal(estado[p1.pedidoId].estado, 'agendado');
+  assert.equal(estado[p1.pedidoId].piezas.length, 2);
+  assert.deepEqual([estado[p2.pedidoId].estado, estado[p2.pedidoId].notaEquipo], ['devuelto', 'Los posts van en enero']);
+  assert.equal(estado[p3.pedidoId].estado, 'cancelado');
+});

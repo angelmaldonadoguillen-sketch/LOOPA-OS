@@ -145,6 +145,39 @@ const useCardMotion = (ref) => {
   }, []);
 };
 
+// ── Origen de la tarjeta (ADR-0005) ──────────────────────────────
+// Una sola marca por tarjeta: el ícono dice de dónde viene (venta, puntos) y
+// el texto, el paquete o los puntos que costó. Las normales sólo muestran su
+// paquete, si tienen. El registro de tipos vive en LoopaModalidades.
+const modalidadDe = (p) => {
+  if (typeof LoopaModalidades !== "undefined") return LoopaModalidades.de(p);
+  const venta = !!p && p.sourceSystem === "loopa";
+  return { id: venta ? "venta" : "normal", label: venta ? "De una venta" : "Normal", desc: "", borrar: venta ? "archivar" : "papelera" };
+};
+const OrigenChips = ({ project, className = "", enLinea = false }) => {
+  const m = modalidadDe(project);
+  const paquete = window.FrameLoopa?.packageOf(project);
+  const pts = m.id === "puntos" ? LoopaModalidades.puntos(project) : 0;
+  if (!paquete && m.id === "normal") return null;
+  const chips = (
+    <>
+      {m.id === "puntos" && (
+        <span className="paquete-chip origen-chip puntos" title={`Por puntos: costó ${pts} puntos del cliente`}>
+          <Icon name="coin" size={10} /> {pts.toLocaleString("es-HN")} pts
+        </span>
+      )}
+      {paquete ? (
+        <span className={"paquete-chip" + (m.id === "venta" ? " origen-chip" : "")} title={m.id === "venta" ? `De una venta · paquete ${paquete.nombre}` : "Paquete"}>
+          {m.id === "venta" && <Icon name="tag" size={10} />} {paquete.nombre}
+        </span>
+      ) : m.id === "venta" && (
+        <span className="paquete-chip origen-chip venta" title="La creó una venta"><Icon name="tag" size={10} /> Venta</span>
+      )}
+    </>
+  );
+  return enLinea ? chips : <div className={`origen-chips min-w-0 ${className}`}>{chips}</div>;
+};
+
 const ProjectCardMini = ({ project, onClick, draggable, onDragStart, onDragEnd, dragging, compact, onDelete, onDuplicate, onToggleFavorite, previewFields = {} }) => {
   const editing = React.useContext(CardEditingContext);
   const pf = editing && !editing.shared ? { ...previewFields, responsables: false, presupuesto: false } : previewFields;
@@ -211,10 +244,8 @@ const ProjectCardMini = ({ project, onClick, draggable, onDragStart, onDragEnd, 
             {project.title}
           </div>
 
-          {/* Paquete abierto al que pertenece (consultoría…) */}
-          {window.FrameLoopa?.packageOf(project) && (
-            <div className="mt-1 min-w-0"><span className="paquete-chip" title="Paquete">{window.FrameLoopa.packageOf(project).nombre}</span></div>
-          )}
+          {/* Origen (venta, puntos) y paquete abierto al que pertenece (consultoría…) */}
+          <OrigenChips project={project} className="mt-1" />
 
           {(meta.length > 0 || pf.responsables !== false || origen) && (
             <div className="flex items-center gap-1.5 mt-1 text-[12px] min-w-0" style={{ color: 'var(--text-muted)' }}>
@@ -1205,10 +1236,8 @@ const WeekCard = ({ project, calendarDate, onClick, draggable, onDragStart, onDr
           <div className="text-[11px] truncate min-w-0" style={{ color: 'var(--text-muted)' }}>{project.client}</div>
         )}
 
-        {/* Paquete abierto al que pertenece (consultoría…) */}
-        {window.FrameLoopa?.packageOf(project) && (
-          <div className="min-w-0"><span className="paquete-chip" title="Paquete">{window.FrameLoopa.packageOf(project).nombre}</span></div>
-        )}
+        {/* Origen (venta, puntos) y paquete abierto al que pertenece (consultoría…) */}
+        <OrigenChips project={project} />
 
         {/* Estado */}
         {pf.estado !== false && (
@@ -1587,7 +1616,7 @@ const GalleryCard = ({ project, onClick, onDelete, onDuplicate, onToggleFavorite
                 {pf.cliente !== false && project.client && (
                   <span className="text-[11px] uppercase tracking-wider truncate">{project.client}</span>
                 )}
-                {window.FrameLoopa?.packageOf(project) && <span className="paquete-chip" title="Paquete">{window.FrameLoopa.packageOf(project).nombre}</span>}
+                <OrigenChips project={project} enLinea />
                 {origen && (
                   <span className="text-[10px] px-1.5 rounded flex-shrink-0 ml-auto truncate" title={'Esta tarjeta vive en ' + origen}
                     style={{ background: 'var(--surface-3)', color: 'var(--text-dim)', maxWidth: '55%' }}>{origen}</span>

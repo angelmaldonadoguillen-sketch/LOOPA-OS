@@ -10,12 +10,21 @@ const vlYmd = (n) => new Date(n * 864e5).toISOString().slice(0, 10);
 const vlHoy = () => { const d = new Date(); return vlDia(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`); };
 const VL_MESES = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
 
-// Agrupa las tarjetas que vienen de LOOPA por venta y producto (línea).
+// Agrupa las tarjetas por lo que las originó: el pedido con puntos del
+// cliente (modalidad.pedidoId) o, en las del sistema anterior, la venta.
+// Una fila por pieza pedida (línea).
 function agruparVentas(projects, columns) {
   const hechas = new Set((columns || []).filter(c => c.isDone).map(c => c.id));
   if (!hechas.size) hechas.add('delivered');
   const grupos = new Map();
   projects.forEach(p => {
+    const m = p.modalidad;
+    if (m && m.tipo === 'puntos' && m.pedidoId && p.sessionDate) {
+      const key = `pedido|${m.pedidoId}|${m.lineId || ''}`;
+      if (!grupos.has(key)) grupos.set(key, { key, venta: null, pedido: true, cliente: p.client || '', producto: m.nombre || '', tareas: [], cancelada: false });
+      grupos.get(key).tareas.push({ ...p, hecha: hechas.has(p.status) });
+      return;
+    }
     if (p.sourceSystem !== 'loopa' || !p.sourceSaleId || !p.sessionDate) return;
     const linea = (p.sourceLineIds && p.sourceLineIds[0]) || '';
     const key = `${p.sourceSaleId}|${linea}`;
@@ -58,8 +67,8 @@ const VentasView = ({ projects, columns, onOpenProject }) => {
     return (
       <div className="vl-vacio">
         <Icon name="layers" size={22} />
-        <b>Todavía no hay ventas en Producción</b>
-        <span>Cuando vendas un producto con ficha, aparece acá con todas sus entregas en el tiempo.</span>
+        <b>Todavía no hay pedidos en el tablero</b>
+        <span>Cuando agendes el pedido de un cliente (Pedidos), aparece acá con todas sus entregas en el tiempo.</span>
       </div>
     );
   }
@@ -67,7 +76,7 @@ const VentasView = ({ projects, columns, onOpenProject }) => {
   return (
     <div className="vl">
       <div className="vl-barra">
-        <span className="vl-resumen">{filas.length} {filas.length === 1 ? 'producto en curso' : 'productos en curso'}</span>
+        <span className="vl-resumen">{filas.length} {filas.length === 1 ? 'pieza en curso' : 'piezas en curso'}</span>
         <button className={`vl-chip ${verTerminadas ? 'on' : ''}`} onClick={() => setVerTerminadas(v => !v)}>
           {verTerminadas ? 'Ocultar terminadas' : `Ver terminadas${todos.length - filas.length ? ` (${todos.length - filas.length})` : ''}`}
         </button>
@@ -76,11 +85,11 @@ const VentasView = ({ projects, columns, onOpenProject }) => {
       </div>
       <div className="vl-cuerpo">
         <div className="vl-nombres">
-          <div className="vl-cab-nombre">Venta · producto</div>
+          <div className="vl-cab-nombre">Pedido · pieza</div>
           {filas.map(g => (
             <div key={g.key} className={`vl-nombre ${g.cancelada ? 'cancelada' : ''}`} title={`${g.cliente} · ${g.producto}`}>
               <div className="vl-cliente">{g.cliente}</div>
-              <div className="vl-prod">{g.producto || 'Producto'}{g.venta ? <span> · #{g.venta}</span> : null}</div>
+              <div className="vl-prod">{g.producto || 'Producto'}{g.venta ? <span> · venta #{g.venta}</span> : g.pedido ? <span> · pedido</span> : null}</div>
               <div className="vl-avance"><span style={{ width: `${(g.hechas / g.tareas.length) * 100}%` }} /></div>
               <div className="vl-cuenta">{g.hechas}/{g.tareas.length}{g.cancelada ? ' · venta cancelada' : ''}</div>
             </div>

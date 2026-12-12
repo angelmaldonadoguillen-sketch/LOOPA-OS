@@ -22,9 +22,10 @@ var LoopaFicha = (function () {
   'use strict';
 
   var UNIDADES = ['dias', 'semanas', 'meses'];
+  var SOLO_PAQUETE = 'se vende sólo dentro de un paquete';
   var PATRONES = ['dia', 'repartido', 'semanal', 'final'];
   var DIAS_SEMANA = ['L', 'M', 'X', 'J', 'V', 'S', 'D']; // 1 = lunes … 7 = domingo
-  var LIMITES = { entregables: 20, proceso: 30, costosExtra: 20, entregasPorVenta: 200, texto: 120, detalle: 300 };
+  var LIMITES = { entregables: 20, proceso: 30, costosExtra: 20, entregasPorVenta: 200, texto: 120, detalle: 300, puntos: 100000 };
   var MAX_DURACION = { dias: 365, semanas: 52, meses: 12 };
 
   // ── Fechas (días civiles, algoritmo de Howard Hinnant) ────────────
@@ -101,6 +102,8 @@ var LoopaFicha = (function () {
           // su proceso propio (si no tiene, usa el del producto).
           itemId: idOk(e.itemId) ? e.itemId : '',
           proceso: normalizarProceso(e.proceso),
+          // Sistema de puntos (ADR-0005): lo que cuesta cada entrega en puntos.
+          puntos: ent(e.puntos, 0, LIMITES.puntos, 0),
         };
       }),
       proceso: normalizarProceso(f.proceso),
@@ -143,7 +146,7 @@ var LoopaFicha = (function () {
       var fechas = fechasEntregable(e, r);
       var tipo = e.tipo || tipoSugerido(e.nombre);
       var proceso = e.proceso && e.proceso.length ? e.proceso : ficha.proceso;
-      fechas.forEach(function (f, i) { entregas.push({ entregableId: e.id, nombre: e.nombre, detalle: e.detalle, tipo: tipo, proceso: proceso, n: i + 1, total: fechas.length, fecha: f, costo: e.costo }); });
+      fechas.forEach(function (f, i) { entregas.push({ entregableId: e.id, nombre: e.nombre, detalle: e.detalle, tipo: tipo, proceso: proceso, n: i + 1, total: fechas.length, fecha: f, costo: e.costo, puntos: e.puntos || 0 }); });
     });
     entregas.sort(function (a, b) { return a.fecha < b.fecha ? -1 : a.fecha > b.fecha ? 1 : 0; });
     return { rango: r, entregas: entregas };
@@ -182,6 +185,16 @@ var LoopaFicha = (function () {
     var extras = ficha.costosExtra.reduce(function (a, c) { return a + c.monto; }, 0);
     return { entregables: Math.round(porEntregables * 100) / 100, extras: extras, total: Math.round((porEntregables + extras) * 100) / 100 };
   }
+  // Puntos (ADR-0005): lo que cuesta en puntos, sumado por entrega como el
+  // costo. Con `inicio`, las entregas reales de ese rango; sin él, las típicas.
+  function puntos(ficha, inicio) {
+    var f = normalizarFicha(ficha);
+    var cal = inicio ? calendario(f, inicio) : null;
+    return f.entregables.reduce(function (a, e) {
+      var n = cal ? cal.entregas.filter(function (x) { return x.entregableId === e.id; }).length : cantidadTipica(e, f.duracion);
+      return a + n * e.puntos;
+    }, 0);
+  }
   function utilidad(ficha, precio, inicio) {
     var c = costos(ficha, inicio).total, p = Number(precio) || 0;
     return { costo: c, utilidad: Math.round((p - c) * 100) / 100, margen: p > 0 ? Math.round((p - c) / p * 1000) / 10 : null };
@@ -190,8 +203,17 @@ var LoopaFicha = (function () {
   // ── ¿Lista para vender? ───────────────────────────────────────────
   // Devuelve lo que falta, en palabras (vacío = lista).
   function faltantes(servicio) {
+    // Paquete de puntos (ADR-0005): nombre, precio y cuántos puntos da.
+    if (servicio && servicio.clase === 'puntos') {
+      var fp = [];
+      if (!txt(servicio.nombre)) fp.push('nombre');
+      var pp = Number(servicio.precio);
+      if (!(pp > 0) && !(servicio.interno === true && pp === 0)) fp.push('precio');
+      if (!(esObj(servicio.puntos) && ent(servicio.puntos.cantidad, 1, LIMITES.puntos, 0) > 0)) fp.push('cuántos puntos da');
+      return fp;
+    }
     // Un ítem interno nunca se vende suelto, por completo que esté.
-    if (servicio && esObj(servicio.item) && servicio.item.soloPaquete === true) return ['se vende sólo dentro de un paquete'];
+    if (servicio && esObj(servicio.item) && servicio.item.soloPaquete === true) return [SOLO_PAQUETE];
     var f = servicio && esObj(servicio.ficha) ? normalizarFicha(servicio.ficha) : null;
     var out = [];
     if (!servicio || !txt(servicio.nombre)) out.push('nombre');
@@ -229,13 +251,15 @@ var LoopaFicha = (function () {
       proceso: normalizarProceso(it.proceso),
       // Interno: sólo existe dentro de paquetes (visita, historias, pauta…).
       soloPaquete: it.soloPaquete === true,
+      // Lo que cuesta en puntos (ADR-0005). 0 = no se pide con puntos.
+      puntos: ent(it.puntos, 0, LIMITES.puntos, 0),
     };
   }
   function fichaDeItem(id, nombre, item) {
     var it = normalizarItem(item);
     return normalizarFicha({
       duracion: { cantidad: it.dias, unidad: 'dias' },
-      entregables: [{ id: 'item', itemId: idOk(id) ? id : '', nombre: nombre, tipo: it.tipo, detalle: it.detalle, cantidad: 1, costo: it.costo, patron: { tipo: 'final' }, proceso: it.proceso }],
+      entregables: [{ id: 'item', itemId: idOk(id) ? id : '', nombre: nombre, tipo: it.tipo, detalle: it.detalle, cantidad: 1, costo: it.costo, puntos: it.puntos, patron: { tipo: 'final' }, proceso: it.proceso }],
       proceso: [], costosExtra: [],
     });
   }
@@ -249,11 +273,37 @@ var LoopaFicha = (function () {
       var s = items && items[e.itemId];
       if (!s || s.clase !== 'item') { faltan.push(e.itemId); return e; }
       var it = normalizarItem(s.item);
-      return Object.assign({}, e, { nombre: txt(s.nombre), tipo: it.tipo, detalle: it.detalle, costo: it.costo, proceso: it.proceso });
+      return Object.assign({}, e, { nombre: txt(s.nombre), tipo: it.tipo, detalle: it.detalle, costo: it.costo, puntos: it.puntos, proceso: it.proceso });
     });
     return { ficha: f, faltan: faltan };
   }
   function lista(servicio) { return faltantes(servicio).length === 0; }
+
+  // Combo (ADR-0005): ¿se pide con puntos o se vende en lempiras? Sin elegir,
+  // un acuerdo especial (consultoría…) se cobra en lempiras y los demás combos
+  // (los planes) con puntos.
+  function cobroCombo(servicio) {
+    if (!servicio || servicio.clase !== 'paquete') return null;
+    // Con dinero solo se venden los paquetes de puntos: todo combo se pide
+    // con puntos (el campo «cobro» de antes ya no cuenta).
+    return 'puntos';
+  }
+
+  // ¿Se puede pedir con puntos? (ADR-0005) Ítems sueltos y combos, sin
+  // importar el precio en lempiras: lo que cuenta son sus puntos.
+  function faltantesPuntos(servicio) {
+    if (!servicio || (servicio.clase !== 'item' && servicio.clase !== 'paquete')) return ['es un ítem o un combo del catálogo'];
+    // Un ítem arma su ficha de su pieza (por si el documento no la trae).
+    var ficha = servicio.clase === 'item' ? fichaDeItem(servicio.id, servicio.nombre, servicio.item) : normalizarFicha(servicio.ficha);
+    // Con puntos no cuentan el precio en lempiras ni «sólo dentro de un
+    // paquete»: cualquier ítem con puntos se pide solo o dentro de un combo,
+    // con el resto de lo que pide (nombre, proceso…).
+    var base = Object.assign({}, servicio, { ficha: ficha });
+    if (esObj(servicio.item)) base.item = Object.assign({}, servicio.item, { soloPaquete: false });
+    var f = faltantes(base).filter(function (x) { return x !== 'precio'; });
+    if (f.length) return f;
+    return puntos(ficha) > 0 ? [] : ['puntos'];
+  }
 
   // Costos del catálogo sobre una venta ya hecha: la ficha congelada en la
   // línea toma el costo de cada entregable (por id) y los costos extra del
@@ -291,6 +341,7 @@ var LoopaFicha = (function () {
     UNIDADES: UNIDADES, PATRONES: PATRONES, DIAS_SEMANA: DIAS_SEMANA, LIMITES: LIMITES, MAX_DURACION: MAX_DURACION,
     normalizarFicha: normalizarFicha, normalizarItem: normalizarItem, fichaDeItem: fichaDeItem, resolverPaquete: resolverPaquete, rango: rango, fechasEntregable: fechasEntregable, calendario: calendario,
     costos: costos, utilidad: utilidad, faltantes: faltantes, lista: lista, aplicarCostos: aplicarCostos, enCurso: enCurso,
+    puntos: puntos, faltantesPuntos: faltantesPuntos, cobroCombo: cobroCombo,
     describirPatron: describirPatron, describirDuracion: describirDuracion, tipoSugerido: tipoSugerido,
     sumarDias: sumarDias, sumarMeses: sumarMeses, diaSemana: diaSemana, esFecha: esFecha,
   };

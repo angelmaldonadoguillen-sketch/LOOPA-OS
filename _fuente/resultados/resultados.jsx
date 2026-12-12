@@ -7,6 +7,16 @@
 // equipo o Claude, que los copia de Meta Business Suite y TikTok Studio.
 // Cuando haya API, escribe el mismo documento (loopa_results).
 //
+// 2026-12-12 · versión profesional de la pauta (pedido de Ángel: «está muy
+// básica… exprimir al máximo los datos de las campañas»). De arriba abajo:
+//   1. Qué mirar: el diagnóstico, de lo urgente a lo que conviene repetir.
+//   2. Las cifras del mes con su ritmo y el cierre estimado.
+//   3. La curva del mes y la semana contra la anterior, día por día.
+//   4. El costo por lead de cada tienda y los mejores y peores.
+//   5. El detalle por campaña, conjunto o anuncio (frecuencia, CTR y CPM
+//      cuando el informe los trae) contra el mes anterior.
+//   6. Orgánico, los últimos 6 meses, las cargas y el formulario.
+//
 // Cálculos en datos/resultados.js (LoopaResultados), probados con Node.
 // ═══════════════════════════════════════════════════════════════
 
@@ -53,34 +63,87 @@ function useResultadosCliente(clienteId) {
 }
 
 const fmtN = (n) => (typeof n === 'number' ? n.toLocaleString('es-HN', { maximumFractionDigits: 2 }) : '—');
-const fmtPlata = (moneda, n) => (typeof n === 'number' ? `${moneda === 'HNL' ? 'L' : '$'} ${n.toLocaleString('es-HN', { minimumFractionDigits: Number.isInteger(n) ? 0 : 2, maximumFractionDigits: 2 })}` : '—');
+// Montos redondos grandes sin centavos (L 1,500); los chicos, como un costo por
+// lead, siempre con centavos (L 7.00, no L 7).
+const fmtPlata = (moneda, n) => (typeof n === 'number' ? `${moneda === 'HNL' ? 'L' : '$'} ${n.toLocaleString('es-HN', { minimumFractionDigits: Number.isInteger(n) && Math.abs(n) >= 100 ? 0 : 2, maximumFractionDigits: 2 })}` : '—');
 const fmtInversion = (inv) => {
   const m = Object.keys(inv || {});
   return m.length ? m.map(k => fmtPlata(k, inv[k])).join(' + ') : '—';
 };
+const MESES_CORTOS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sept', 'oct', 'nov', 'dic'];
+const rsFecha = (f) => (f ? `${Number(f.slice(8, 10))} ${MESES_CORTOS[Number(f.slice(5, 7)) - 1]}` : '');
+const fmtRango = (t) => (t ? `${rsFecha(t.desde)} al ${rsFecha(t.hasta)}` : '');
+const fmtPct = (n) => `${n > 0 ? '+' : n < 0 ? '−' : ''}${Math.abs(n).toLocaleString('es-HN', { maximumFractionDigits: 1 })} %`;
+const diasEntre = (a, b) => Math.round((Date.UTC(+b.slice(0, 4), +b.slice(5, 7) - 1, +b.slice(8, 10)) - Date.UTC(+a.slice(0, 4), +a.slice(5, 7) - 1, +a.slice(8, 10))) / 864e5);
+// Un cambio es bueno o malo según la métrica: el costo que sube es malo; la
+// inversión no es buena ni mala (se muestra en gris).
+const colorCambio = (v, alReves, neutro) => (v === null || v === undefined || v === 0 || neutro ? 'var(--muted)' : (alReves ? v < 0 : v > 0) ? 'var(--ok)' : 'var(--danger)');
 
 // Cambio contra el mes anterior. `alReves`: subir es malo (costo por resultado).
-function Delta({ valor, alReves = false, contra = 'vs mes anterior' }) {
+function Delta({ valor, alReves = false, neutro = false, contra = 'vs mes anterior' }) {
   if (valor === null || valor === undefined) return null;
-  const bueno = alReves ? valor < 0 : valor > 0;
-  const color = valor === 0 ? 'var(--muted)' : bueno ? 'var(--ok)' : 'var(--danger)';
-  return <div className="delta" style={{ color }}>{valor > 0 ? '▲' : valor < 0 ? '▼' : '■'} {Math.abs(valor)} % {contra}</div>;
+  return <div className="delta" style={{ color: colorCambio(valor, alReves, neutro) }}>{valor > 0 ? '▲' : valor < 0 ? '▼' : '■'} {Math.abs(valor)} % {contra}</div>;
 }
 
 // Mes en curso: a cuánto llegaría el mes si sigue igual.
 const Proyeccion = ({ texto }) => (texto ? <div className="resultados-proy">→ {texto} al cierre</div> : null);
 
-// Semáforo de campañas (LoopaResultados.campanas).
+// Semáforo de campañas, conjuntos, anuncios y tiendas (LoopaResultados.campanas).
 const ESTADO_CAMPANA = {
   bien: { color: 'var(--ok)', texto: 'Bajo el promedio' },
-  ojo: { color: 'var(--warn)', texto: 'Hasta 1,5× el promedio' },
-  mal: { color: 'var(--danger)', texto: 'Caro: más de 1,5× el promedio' },
+  ojo: { color: 'var(--warn)', texto: 'Hasta 1.5 veces el promedio' },
+  mal: { color: 'var(--danger)', texto: 'Caro: más de 1.5 veces el promedio' },
   'sin-leads': { color: 'var(--danger)', texto: 'Gastó y no trajo leads' },
   otro: { color: 'var(--muted)', texto: 'Otro objetivo (clics)' },
 };
+// Diagnóstico (LoopaResultados.diagnostico).
+const NIVEL_DIAG = {
+  alta: { color: 'var(--danger)', uno: 'urgente', varios: 'urgentes' },
+  media: { color: 'var(--warn)', uno: 'para mejorar', varios: 'para mejorar' },
+  bien: { color: 'var(--ok)', uno: 'que funciona', varios: 'que funcionan' },
+  info: { color: 'var(--info)', uno: 'dato', varios: 'datos' },
+};
+const NOMBRE_NIVEL = {
+  campana: { uno: 'campaña', varios: 'campañas', los: 'las campañas', titulo: 'Campañas', nueva: 'nueva' },
+  conjunto: { uno: 'conjunto', varios: 'conjuntos', los: 'los conjuntos', titulo: 'Conjuntos de anuncios', nueva: 'nuevo' },
+  anuncio: { uno: 'anuncio', varios: 'anuncios', los: 'los anuncios', titulo: 'Anuncios', nueva: 'nuevo' },
+};
+
+// 1 · Qué mirar: lo urgente arriba, con qué hacer en cada punto.
+function Diagnostico({ items, cerrado }) {
+  const [todos, setTodos] = useState(false);
+  if (!items.length) return null;
+  const ver = todos ? items : items.slice(0, 6);
+  const cuenta = (n) => items.filter(i => i.nivel === n).length;
+  return (
+    <section className="panel crop rs-diag" aria-label="Diagnóstico">
+      <div className="panel-head">
+        <div className="panel-title">{cerrado ? 'Lo que dejó el mes' : 'Qué mirar hoy'}</div>
+        <div className="rs-diag-cuenta">
+          {['alta', 'media', 'bien', 'info'].filter(cuenta).map(n => (
+            <span key={n} className="rs-pill" style={{ '--tono': NIVEL_DIAG[n].color }}><i />{cuenta(n)} {cuenta(n) === 1 ? NIVEL_DIAG[n].uno : NIVEL_DIAG[n].varios}</span>
+          ))}
+        </div>
+      </div>
+      <div className="panel-body rs-diag-lista">
+        {ver.map(it => (
+          <div key={it.clave} className="rs-diag-item" style={{ '--tono': NIVEL_DIAG[it.nivel].color }}>
+            <span className="rs-diag-punto" aria-hidden="true" />
+            <div className="rs-diag-texto">
+              <div className="rs-diag-titulo">{it.titulo}</div>
+              {it.detalle && <div className="rs-diag-detalle">{it.detalle}</div>}
+              {it.accion && <div className="rs-diag-accion">{it.accion}</div>}
+            </div>
+          </div>
+        ))}
+      </div>
+      {items.length > 6 && <div className="rs-diag-pie"><button className="btn sm ghost" onClick={() => setTodos(v => !v)}>{todos ? 'Ver menos' : `Ver ${items.length - 6} más`}</button></div>}
+    </section>
+  );
+}
 
 // Curva de leads acumulados del mes: lo cargado (línea llena), hacia dónde va
-// al ritmo de hoy (punteada) y, de fondo, el ritmo del mes anterior.
+// (punteada) y, de fondo, el ritmo del mes anterior.
 function CurvaLeads({ puntos, ultimoDia, proyeccion, anteriorTotal, anteriorDias, hoyDia }) {
   const W = 640, H = 190, PL = 8, PR = 56, PT = 14, PB = 24;
   const maxY = Math.max(1, proyeccion || 0, anteriorTotal || 0, ...puntos.map(p => p.resultados || 0)) * 1.08;
@@ -117,7 +180,211 @@ function CurvaLeads({ puntos, ultimoDia, proyeccion, anteriorTotal, anteriorDias
   );
 }
 
-// Reparto de la pauta por estado de la campaña: dónde está la plata.
+// Leads por día de las dos últimas semanas: la anterior en gris, la última en
+// color; la raya es el promedio de cada semana. Más claro: día estimado.
+function BarrasDiarias({ dias, moneda }) {
+  if (!dias.length) return null;
+  const W = 360, H = 112, PT = 10, PB = 18, gap = 4;
+  const n = dias.length, corte = Math.max(0, n - 7);
+  const bw = (W - gap * (n - 1)) / n;
+  const max = Math.max(1, ...dias.map(d => d.resultados)) * 1.12;
+  const y = (v) => PT + (1 - v / max) * (H - PT - PB);
+  const x0 = (i) => i * (bw + gap);
+  const prom = (xs) => (xs.length ? xs.reduce((s, d) => s + d.resultados, 0) / xs.length : null);
+  const pa = prom(dias.slice(0, corte)), pu = prom(dias.slice(corte));
+  const etiquetas = [...new Set([0, corte, n - 1])];
+  return (
+    <svg className="rs-barras" viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Leads por día de las últimas dos semanas">
+      <line x1="0" x2={W} y1={y(0)} y2={y(0)} className="rc-base" />
+      {dias.map((d, i) => (
+        <rect key={d.fecha} x={x0(i)} y={y(d.resultados)} width={bw} height={Math.max(1, y(0) - y(d.resultados))} rx="3"
+          className={`rs-barra${i >= corte ? ' rs-barra--ultima' : ''}${d.estimado ? ' rs-barra--est' : ''}`}>
+          <title>{`${rsFecha(d.fecha)}: ${fmtN(d.resultados)} leads · ${fmtPlata(moneda, d.inversion)}${d.costo !== null ? ` · ${fmtPlata(moneda, d.costo)} por lead` : ''}${d.estimado ? ' (estimado)' : ''}`}</title>
+        </rect>
+      ))}
+      {pa !== null && <line x1={x0(0)} x2={x0(corte - 1) + bw} y1={y(pa)} y2={y(pa)} className="rs-prom" />}
+      {pu !== null && <line x1={x0(corte)} x2={x0(n - 1) + bw} y1={y(pu)} y2={y(pu)} className="rs-prom rs-prom--ultima" />}
+      {etiquetas.map(i => <text key={i} x={x0(i) + bw / 2} y={H - 4} textAnchor="middle" className="rc-eje">{rsFecha(dias[i].fecha)}</text>)}
+    </svg>
+  );
+}
+
+// 3 · Los últimos 7 días contra los 7 anteriores.
+function PanelSemana({ sem, dias, moneda, cerrado }) {
+  if (!sem) {
+    return (
+      <div className="panel crop">
+        <div className="panel-head"><div className="panel-title">Semana contra semana</div></div>
+        <div className="panel-body dim rs-vacio">Con una semana de cargas aparece la comparación día por día.</div>
+      </div>
+    );
+  }
+  const u = sem.ultima, a = sem.anterior, k = sem.cambio || {};
+  const filas = [
+    { l: 'Leads', u: fmtN(u.resultados), a: a ? fmtN(a.resultados) : '—', d: k.resultados },
+    { l: 'Costo por lead', u: u.costo !== null ? fmtPlata(moneda, u.costo) : '—', a: a && a.costo !== null ? fmtPlata(moneda, a.costo) : '—', d: k.costo, alReves: true },
+    { l: 'Inversión', u: fmtPlata(moneda, u.inversion), a: a ? fmtPlata(moneda, a.inversion) : '—', d: k.inversion, neutro: true },
+    { l: 'Leads por día', u: fmtN(Math.round(u.resultados / u.dias)), a: a ? fmtN(Math.round(a.resultados / a.dias)) : '—', d: k.resultados },
+  ];
+  return (
+    <div className="panel crop rs-semana">
+      <div className="panel-head"><div className="panel-title">{cerrado ? 'Última semana del mes' : 'Últimos 7 días'} <span className="dim">· contra los 7 anteriores</span></div></div>
+      <div className="panel-body">
+        <BarrasDiarias dias={dias} moneda={moneda} />
+        <div className="rs-sem-leyenda">
+          {a && <span><i className="rs-l-ant" />{fmtRango(a)}</span>}
+          <span><i className="rs-l-ult" />{fmtRango(u)}</span>
+        </div>
+        <div className="rs-sem-tabla" role="table" aria-label="Semana contra semana">
+          <div role="row" className="rs-sem-cab"><span role="columnheader" /><span role="columnheader">Últimos 7</span><span role="columnheader">Anteriores</span><span role="columnheader">Cambio</span></div>
+          {filas.map(f => (
+            <div role="row" key={f.l}>
+              <span role="cell" className="dim">{f.l}</span>
+              <span role="cell" className="mono">{f.u}</span>
+              <span role="cell" className="mono dim">{f.a}</span>
+              <span role="cell" className="mono" style={{ color: colorCambio(f.d, f.alReves, f.neutro) }}>{f.d === null || f.d === undefined ? '—' : fmtPct(f.d)}</span>
+            </div>
+          ))}
+        </div>
+        {(u.estimado || (a && a.estimado)) && <div className="rs-nota">Estimado: en los días sin carga, lo del tramo se reparte parejo.</div>}
+      </div>
+    </div>
+  );
+}
+
+// 3 · Bajo la curva: contra el mes anterior completo. En curso, cuánto falta
+// para superarlo y qué día se supera al ritmo de hoy; cerrado, la diferencia.
+const mayusRs = (t) => (t ? t.charAt(0).toUpperCase() + t.slice(1) : '');
+function ContraAnterior({ ca, s, moneda, mesAnt, mesNombre, ritmoTxt }) {
+  if (!ca) return null;
+  const a = ca.anterior;
+  const plata = (n, m) => (n !== null && n !== undefined ? `${fmtPlata(m || moneda, n)} por lead` : '');
+  const signo = (n) => `${n > 0 ? '+' : n < 0 ? '−' : ''}${fmtN(Math.abs(n))}`;
+  const base = { l: `${mayusRs(mesAnt)} cerró con`, v: `${fmtN(a.resultados)} leads`, sub: plata(a.costo, a.moneda) };
+  const items = ca.cerrado ? [
+    base,
+    { l: `${mayusRs(mesNombre)} cerró con`, v: `${fmtN(s.resultados)} leads`, sub: plata(s.costoPorResultado, s.moneda) },
+    { l: 'Diferencia', v: `${signo(ca.diferencia)} leads`, color: colorCambio(ca.cambio), sub: `${ca.cambio !== null ? `${fmtPct(ca.cambio)} leads` : ''}${ca.cambioCosto !== null ? ` · costo por lead ${fmtPct(ca.cambioCosto)}` : ''}` },
+  ] : ca.yaSuperado ? [
+    base,
+    { l: 'Ya lo superaste', v: `${signo(ca.diferencia)} leads`, color: 'var(--ok)', sub: `el ${rsFecha(ca.supera)}, con ${ca.restan} ${ca.restan === 1 ? 'día' : 'días'} por delante` },
+    ca.cierre !== null && { l: `Si sigue como ${ritmoTxt}`, v: `${fmtN(ca.cierre)} leads`, sub: ca.cambioCierre !== null ? `${fmtPct(ca.cambioCierre)} contra ${mesAnt}` : '' },
+  ] : [
+    base,
+    { l: 'Para superarlo faltan', v: `${fmtN(ca.faltan)} leads`, sub: ca.porDia ? `${fmtN(ca.porDia)} por día en los ${ca.restan} ${ca.restan === 1 ? 'día' : 'días'} que quedan` : 'y el mes ya termina' },
+    ca.ritmo !== null && {
+      l: `Al ritmo de ${ritmoTxt}`, v: ca.supera ? `lo superás el ${rsFecha(ca.supera)}` : 'no llega', color: ca.supera ? 'var(--ok)' : 'var(--warn)',
+      sub: ca.supera ? `${fmtN(Math.round(ca.ritmo))} leads por día` : `cerraría con ${fmtN(ca.cierre)}${ca.cambioCierre !== null ? ` (${fmtPct(ca.cambioCierre)})` : ''}`,
+    },
+  ];
+  return (
+    <div className="rs-meta" aria-label={`Contra ${mesAnt}`}>
+      {items.filter(Boolean).map(x => (
+        <div key={x.l}>
+          <span className="dim">{x.l}</span>
+          <b className="mono" style={x.color ? { color: x.color } : undefined}>{x.v}</b>
+          {x.sub && <small className="dim">{x.sub}</small>}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// 4 · Costo por lead de cada tienda: la barra es el costo y la raya, el promedio.
+function PanelTiendas({ z, moneda }) {
+  const hay = z.filas.length > 0;
+  const g = z.general;
+  const nv = NOMBRE_NIVEL[z.nivel] || NOMBRE_NIVEL.campana;
+  const max = Math.max(1, z.promedio || 0, ...z.filas.map(f => f.costoPorLead || 0)) * 1.05;
+  return (
+    <div className="panel crop rs-tiendas">
+      <div className="panel-head"><div className="panel-title">Costo por lead de cada tienda <span className="dim">· {hay ? `según el nombre de ${nv.los}` : 'sin datos por tienda'}</span></div></div>
+      <div className="panel-body">
+        {hay && (
+          <div className="rs-tienda-lista">
+            {z.filas.map(f => {
+              const e = ESTADO_CAMPANA[f.estado];
+              return (
+                <div key={f.zona} className="rs-tienda">
+                  <div className="rs-tienda-nombre">
+                    <b>{f.zona}</b>
+                    <span className="dim">{f.filas.length} {f.filas.length === 1 ? nv.uno : nv.varios} · {fmtPlata(moneda, f.inversion)} · {f.participacion} %</span>
+                  </div>
+                  <div className="rs-tienda-barra" title={e.texto}>
+                    {f.costoPorLead !== null && <span className="rs-tienda-relleno" style={{ width: `${Math.max(2, (f.costoPorLead / max) * 100)}%`, background: e.color }} />}
+                    {z.promedio && <span className="rs-tienda-prom" style={{ left: `${(z.promedio / max) * 100}%` }} />}
+                  </div>
+                  <div className="rs-tienda-cifra">
+                    <b className="mono" style={{ color: e.color }}>{f.costoPorLead !== null ? fmtPlata(moneda, f.costoPorLead) : (f.estado === 'otro' ? `${fmtN(f.clics)} clics` : 'sin leads')}</b>
+                    <span className="dim mono">{f.leads ? `${fmtN(f.leads)} leads` : ''}</span>
+                  </div>
+                </div>
+              );
+            })}
+            {z.promedio && <div className="rs-tienda-leyenda"><i />Promedio de {nv.los}: {fmtPlata(moneda, z.promedio)} por lead</div>}
+          </div>
+        )}
+        {g && g.participacion > 0 && (
+          <div className="rs-tienda-general">
+            <span>Sin tienda en el nombre</span>
+            <span className="mono">{fmtPlata(moneda, g.inversion)} · {g.participacion} %</span>
+            <span className="mono">{g.costoPorLead !== null ? `${fmtPlata(moneda, g.costoPorLead)} por lead` : (g.estado === 'otro' ? 'otro objetivo' : 'sin leads')}</span>
+          </div>
+        )}
+        {hay && g && g.participacion >= 50 && (
+          <div className="rs-nota">
+            El {g.participacion} % de la pauta va en {nv.varios} que no dicen la tienda. Para ver cada tienda, cargá el informe por conjunto de anuncios (un conjunto por tienda, con su nombre).
+          </div>
+        )}
+        {!hay && (
+          <div className="rs-tienda-pasos">
+            <div className="rs-tienda-pasos-tit">Ningún nombre de {nv.los} dice la tienda. Para ver el costo por lead de cada una:</div>
+            <ol>
+              <li>En el Administrador de anuncios, un conjunto de anuncios por tienda, con la tienda en el nombre (por ejemplo «Choluteca · mensajes»).</li>
+              <li>Exportá el informe por <b>conjunto de anuncios</b>, del 1 a hoy, con Alcance, Impresiones y Frecuencia.</li>
+              <li>Importalo en «Cargar datos»: cada tienda sale acá con su costo por lead, y su frecuencia en el detalle.</li>
+            </ol>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// 4 · Mejores y peores: del nivel más fino que haya (el anuncio que hay que tocar).
+// El mismo anuncio puede estar en varios conjuntos: la clave lleva el conjunto.
+const claveFila = (f) => f.id || `${f.campana || ''}/${f.conjunto || ''}/${f.nombre}`;
+function PanelRanking({ rk, moneda, nivel, promedio }) {
+  const nv = NOMBRE_NIVEL[nivel] || NOMBRE_NIVEL.campana;
+  const Fila = ({ f, i, extra }) => (
+    <div className="rs-rank-fila">
+      <span className="rs-rank-n mono">{i + 1}</span>
+      <div className="rs-rank-nombre"><span title={f.nombre}>{f.nombre}</span>{extra && <small className="dim" title={f.conjunto ? `en «${f.conjunto}»` : undefined}>{nivel === 'anuncio' && f.conjunto ? `en «${f.conjunto}» · ` : ''}{extra}</small>}</div>
+      <span className="mono rs-rank-cifra">{f.costoPorLead !== null ? fmtPlata(moneda, f.costoPorLead) : fmtPlata(moneda, f.inversion)}</span>
+    </div>
+  );
+  return (
+    <div className="panel crop rs-ranking">
+      <div className="panel-head"><div className="panel-title">Mejores y peores {nv.varios} <span className="dim">· costo por lead{promedio ? `, promedio ${fmtPlata(moneda, promedio)}` : ''}</span></div></div>
+      <div className="panel-body">
+        <div className="rs-rank-grupo">
+          <div className="rs-rank-tit" style={{ '--tono': 'var(--ok)' }}><i />El lead más barato</div>
+          {rk.mejores.length ? rk.mejores.map((f, i) => <Fila key={claveFila(f)} f={f} i={i} extra={`${fmtN(f.leads)} leads · ${f.participacion} % de la pauta`} />) : <div className="dim rs-rank-vacio">Ninguna con 2 % de la pauta o más bajo el promedio.</div>}
+        </div>
+        <div className="rs-rank-grupo">
+          <div className="rs-rank-tit" style={{ '--tono': 'var(--danger)' }}><i />El lead más caro</div>
+          {rk.peores.length ? rk.peores.map((f, i) => <Fila key={claveFila(f)} f={f} i={i} extra={`${f.veces} veces el promedio${f.deMas > 0 ? ` · pagó ${fmtPlata(moneda, f.deMas)} de más` : ''}`} />) : <div className="dim rs-rank-vacio">Ninguna por encima del promedio.</div>}
+        </div>
+        <div className="rs-rank-grupo">
+          <div className="rs-rank-tit" style={{ '--tono': 'var(--muted)' }}><i />Gastaron sin traer leads</div>
+          {rk.sinLeads.length ? rk.sinLeads.map((f, i) => <Fila key={claveFila(f)} f={f} i={i} extra={f.estado === 'otro' ? (f.clics > 0 ? `${fmtN(f.clics)} clics: buscaba otro objetivo` : 'otro objetivo') : (f.clics > 0 ? `${fmtN(f.clics)} clics y ningún mensaje` : 'ningún mensaje ni formulario')} />) : <div className="dim rs-rank-vacio">Ninguna: toda la pauta trajo leads.</div>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// Reparto de la pauta por estado: dónde está la plata.
 function RepartoPauta({ filas }) {
   const orden = ['bien', 'ojo', 'mal', 'sin-leads', 'otro'];
   const por = orden.map(k => ({ k, p: Math.round(filas.filter(f => f.estado === k).reduce((s, f) => s + f.participacion, 0) * 10) / 10 })).filter(x => x.p > 0);
@@ -127,6 +394,115 @@ function RepartoPauta({ filas }) {
       <div className="rr-barra">{por.map(x => <span key={x.k} style={{ width: `${x.p}%`, background: ESTADO_CAMPANA[x.k].color }} title={`${ESTADO_CAMPANA[x.k].texto}: ${x.p} %`} />)}</div>
       <div className="rr-leyenda">
         {por.map(x => <span key={x.k}><i style={{ background: ESTADO_CAMPANA[x.k].color }} />{ESTADO_CAMPANA[x.k].texto} <b className="mono">{x.p} %</b></span>)}
+      </div>
+    </div>
+  );
+}
+
+// 5 · Detalle por campaña, conjunto o anuncio, ordenable, contra el mes anterior.
+function PanelDetalle({ vista, nivel, setNivel, anterior, moneda, mesAnt, cuenta }) {
+  const [orden, setOrden] = useState({ k: 'inversion', dir: -1 });
+  const nvs = LoopaResultados.niveles(vista);
+  const nv = nvs.includes(nivel) ? nivel : nvs[0];
+  const c = LoopaResultados.campanas(vista, nv);
+  const filas = LoopaResultados.contraMesAnterior(c.filas, anterior, nv);
+  if (!filas.length) return null;
+  const nombres = NOMBRE_NIVEL[nv];
+  const maxInv = Math.max(1, ...filas.map(f => f.inversion));
+  const hay = (k) => filas.some(f => typeof f[k] === 'number' && f[k] > 0);
+  const hayAntes = filas.some(f => f.antes && f.antes.cambioCosto !== null && f.antes.cambioCosto !== undefined);
+  const cols = [
+    { k: 'nombre', l: nombres.titulo.split(' ')[0], w: 'minmax(220px, 2fr)', v: f => f.nombre.toLowerCase(), dir: 1 },
+    { k: 'inversion', l: 'Inversión', w: 'minmax(210px, 1.5fr)', v: f => f.inversion },
+    { k: 'leads', l: 'Leads', w: '76px', num: true, v: f => f.leads },
+    { k: 'costo', l: 'Costo / lead', w: '132px', num: true, v: f => (f.costoPorLead === null ? Infinity : f.costoPorLead), dir: 1 },
+    hayAntes && { k: 'antes', l: `vs ${mesAnt}`, w: '88px', num: true, v: f => (f.antes && f.antes.cambioCosto !== null ? f.antes.cambioCosto : -Infinity) },
+    hay('frecuencia') && { k: 'frecuencia', l: 'Frecuencia', w: '88px', num: true, v: f => f.frecuencia || 0 },
+    hay('ctr') && { k: 'ctr', l: 'CTR', w: '66px', num: true, v: f => f.ctr || 0 },
+    hay('cpm') && { k: 'cpm', l: 'CPM', w: '84px', num: true, v: f => f.cpm || 0 },
+    hay('alcance') && { k: 'alcance', l: 'Alcance', w: '88px', num: true, v: f => f.alcance || 0 },
+  ].filter(Boolean);
+  const col = cols.find(x => x.k === orden.k) || cols[1];
+  const ordenadas = [...filas].sort((a, b) => {
+    const va = col.v(a), vb = col.v(b);
+    return (va < vb ? -1 : va > vb ? 1 : 0) * orden.dir;
+  });
+  const ordenar = (k) => setOrden(o => (o.k === k ? { k, dir: -o.dir } : { k, dir: (cols.find(x => x.k === k) || {}).dir || -1 }));
+  const plantilla = { gridTemplateColumns: `14px ${cols.map(x => x.w).join(' ')}` };
+  const al = filas[0] && filas[0].al && vista.corte && filas[0].al !== vista.corte ? filas[0].al : null;
+  const sinEntrega = !hay('impresiones');
+  const celda = (f, e, k) => {
+    switch (k) {
+      case 'nombre': return (
+        <span className="rsd-nombre">
+          <span title={f.nombre}>{f.nombre}</span>
+          {(f.zona || f.conjunto || f.campana || f.activa === false) && (
+            <small>
+              {f.zona && <span className="rsd-chip">{f.zona}</span>}
+              {(f.conjunto || f.campana) && <span className="dim" title={f.conjunto || f.campana}>en «{f.conjunto || f.campana}»</span>}
+              {f.activa === false && <span className="dim">apagado</span>}
+            </small>
+          )}
+        </span>
+      );
+      case 'inversion': return (
+        <span className="rcc-inv">
+          <span className="rcc-barra"><span style={{ width: `${Math.max(2, (f.inversion / maxInv) * 100)}%`, background: e.color }} /></span>
+          <span className="mono">{fmtPlata(moneda, f.inversion)}</span>
+          <span className="mono dim rcc-pct">{f.participacion} %</span>
+        </span>
+      );
+      case 'leads': return <span className="mono">{f.leads > 0 ? fmtN(f.leads) : (f.estado === 'otro' && f.clics > 0 ? <span className="dim">{fmtN(f.clics)} clics</span> : '0')}</span>;
+      case 'costo': return f.costoPorLead !== null
+        ? <span className="rs-chip mono" style={{ '--tono': e.color }}>{fmtPlata(moneda, f.costoPorLead)}{f.veces !== null && f.veces > 1.5 ? ` · ${f.veces}×` : ''}</span>
+        : <span className="rs-chip mono" style={{ '--tono': e.color }}>{f.estado === 'otro' ? 'otro objetivo' : 'sin leads'}</span>;
+      case 'antes': return f.antes && f.antes.cambioCosto !== null && f.antes.cambioCosto !== undefined
+        ? <span className="mono" style={{ color: colorCambio(f.antes.cambioCosto, true) }} title={`En ${mesAnt}: ${fmtPlata(moneda, f.antes.costoPorLead)} por lead`}>{fmtPct(f.antes.cambioCosto)}</span>
+        : <span className="dim">{nombres.nueva}</span>;
+      case 'frecuencia': return <span className="mono" style={{ color: f.frecuencia >= 4 ? 'var(--warn)' : undefined }}>{f.frecuencia ? f.frecuencia.toFixed(1) : '—'}</span>;
+      case 'ctr': return <span className="mono">{f.ctr !== null ? `${f.ctr} %` : '—'}</span>;
+      case 'cpm': return <span className="mono">{f.cpm !== null ? fmtPlata(moneda, f.cpm) : '—'}</span>;
+      case 'alcance': return <span className="mono">{f.alcance ? fmtN(f.alcance) : '—'}</span>;
+      default: return null;
+    }
+  };
+  return (
+    <div className="panel crop rs-detalle">
+      <div className="panel-head" style={{ flexWrap: 'wrap', gap: 10 }}>
+        <div className="panel-title">{nombres.titulo} <span className="dim">· {filas.length} · costo por lead contra el promedio{c.promedio !== null ? ` (${fmtPlata(moneda, c.promedio)})` : ''}{al ? ` · datos al ${rsFecha(al)}` : ''}</span></div>
+        {nvs.length > 1 && (
+          <div className="segmented" role="tablist" aria-label="Nivel" style={{ marginLeft: 'auto' }}>
+            {nvs.map(x => <button key={x} role="tab" aria-selected={x === nv} className={x === nv ? 'on' : ''} onClick={() => setNivel(x)}>{NOMBRE_NIVEL[x].titulo.split(' ')[0]}</button>)}
+          </div>
+        )}
+      </div>
+      <div className="panel-body">
+        <RepartoPauta filas={c.filas} />
+        <div className="rs-tabla-scroll">
+          <div className="rs-tabla" role="table" aria-label={`${nombres.titulo} del mes`}>
+            <div className="rs-tfila rs-tcab" role="row" style={plantilla}>
+              <span role="columnheader" />
+              {cols.map(x => (
+                <span role="columnheader" key={x.k} className={x.num ? 'num' : ''} aria-sort={orden.k === x.k ? (orden.dir > 0 ? 'ascending' : 'descending') : 'none'}>
+                  <button type="button" onClick={() => ordenar(x.k)}>{x.l}{orden.k === x.k ? (orden.dir > 0 ? ' ↑' : ' ↓') : ''}</button>
+                </span>
+              ))}
+            </div>
+            {ordenadas.map(f => {
+              const e = ESTADO_CAMPANA[f.estado];
+              return (
+                <div key={claveFila(f)} className={`rs-tfila rs-t-${f.estado}`} role="row" style={plantilla}>
+                  <span role="cell"><i className="rcc-punto" style={{ background: e.color }} title={e.texto} /></span>
+                  {cols.map(x => <span role="cell" key={x.k} className={x.num ? 'num' : ''}>{celda(f, e, x.k)}</span>)}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+        {c.promedio !== null && filas.some(f => f.estado === 'otro') && (
+          <div className="rs-nota">El promedio ({fmtPlata(moneda, c.promedio)}) es el costo por lead de lo que buscaba leads: {nombres.los.split(' ')[0]} de otro objetivo (clics) no entran.{cuenta ? ` Con ${nombres.los.startsWith('las') ? 'ellas' : 'ellos'}, la cuenta da ${fmtPlata(moneda, cuenta)} por lead.` : ''}</div>
+        )}
+        {sinEntrega && <div className="rs-nota">Frecuencia, alcance, CTR y CPM aparecen cuando el informe trae Alcance, Impresiones y Clics en el enlace (la carga diaria hoy trae gasto y resultados).</div>}
       </div>
     </div>
   );
@@ -149,6 +525,7 @@ function ResultadosRedes({ clientes, clienteInicial = '', onVolver }) {
   const { docs, estado, guardar } = useResultadosCliente(clienteId);
   const cliente = lista.find(c => c.id === clienteId);
   const R = LoopaResultados;
+  const [nivel, setNivel] = useState(null);
 
   // Borrador del mes elegido: lo que se edita antes de guardar.
   // Hasta qué día llegan los datos: hoy en el mes en curso; un mes cerrado, completo.
@@ -194,15 +571,15 @@ function ResultadosRedes({ clientes, clienteInicial = '', onVolver }) {
   const vista = cambiado.current ? borrador : (actual || borrador);
   const s = R.resumen(vista);
   const c = R.comparar(vista, anterior);
-  const alertas = R.alertas({ ...vista, mes }, anterior, { cerrado });
-  // En curso: contra los mismos días del mes anterior, y la proyección al cierre.
+  // En curso: contra los mismos días del mes anterior, y el cierre estimado.
   const corteVista = vista.corte || corteDefecto(mes);
   const diasVista = R.diasCubiertos(mes, corteVista);
   const rit = cerrado ? {} : R.ritmo({ ...vista, mes }, mes, corteVista, anterior);
-  const proy = cerrado ? null : R.proyeccion({ ...vista, mes }, mes, corteVista);
-  const contraTxt = cerrado ? 'vs mes anterior' : 'vs mismos días del mes anterior';
+  const mesAnt = R.nombreMes(R.mesAnterior(mes)).split(' ')[0];
+  const mesAntCorto = MESES_CORTOS[Number(R.mesAnterior(mes).slice(5, 7)) - 1];
+  const contraTxt = cerrado ? `vs ${mesAnt}` : `vs mismos días de ${mesAnt}`;
   const d = (k) => (cerrado ? c[k] : rit[k]);
-  const proyInversion = proy && Object.keys(proy.inversion).length ? fmtInversion(proy.inversion) : null;
+  const proy = cerrado ? null : R.proyeccion({ ...vista, mes }, mes, corteVista);
   const historial = Array.from({ length: 6 }, (_, i) => R.sumarMeses(mes, -i));
   const maxLeadsHist = Math.max(1, ...historial.map(m => (docs[m] ? R.resumen(docs[m]).resultados || 0 : 0)));
   // Columnas que se ven sólo si algún mes las tiene.
@@ -210,8 +587,19 @@ function ResultadosRedes({ clientes, clienteInicial = '', onVolver }) {
   const hayAlcance = resHist.some(r => typeof r.alcance === 'number' && r.alcance > 0);
   const haySeguidores = resHist.some(r => typeof r.seguidoresNuevos === 'number');
 
-  // Lo visual: curva del mes, campañas con semáforo y dónde va la pauta.
-  const camp = R.campanas(vista);
+  // El análisis mira lo que está en pantalla (con el borrador, si hay cambios).
+  const docsVista = { ...docs, [mes]: { ...vista, mes } };
+  const diag = R.diagnostico(docsVista, mes, hoy);
+  const sem = R.semanas(docsVista, mes, hoy);
+  const cierre = cerrado ? null : R.cierreEstimado(docsVista, mes, hoy);
+  const corteSem = R.corteDeMes(vista, mes, hoy);
+  const dias14 = sem ? R.serieDiaria(docsVista, mes, R.sumarDias(corteSem, -13), corteSem, hoy) : [];
+  const nvs = R.niveles(vista);
+  const fino = nvs[nvs.length - 1] || 'campana';
+  const campFino = R.campanas(vista, fino);
+  const rk = R.ranking(campFino);
+  const z = R.zonas(vista);
+
   const ultimoDiaMes = R.ultimoDia(mes);
   const diaDatos = cerrado ? ultimoDiaMes : diasVista;
   let puntos = R.serieDelMes({ ...vista, mes }).filter(p => p.dia <= diaDatos);
@@ -220,11 +608,9 @@ function ResultadosRedes({ clientes, clienteInicial = '', onVolver }) {
     puntos = [...puntos.filter(p => p.dia !== diaDatos), { dia: diaDatos, resultados: s.resultados }];
   }
   const anteriorTotal = anterior ? R.resumen(anterior).resultados : null;
-  const conLeads = camp.filas.filter(f => f.costoPorLead !== null);
-  const mejor = conLeads.length > 1 ? [...conLeads].sort((a, b) => a.costoPorLead - b.costoPorLead)[0] : null;
-  const peor = conLeads.length > 1 ? [...conLeads].sort((a, b) => b.costoPorLead - a.costoPorLead)[0] : null;
-  const maxInvCamp = Math.max(1, ...camp.filas.map(f => f.inversion));
   const monedaPauta = s.moneda || (vista.redes.meta_ads || {}).moneda || 'USD';
+  const hayPauta = typeof s.resultados === 'number';
+  const pauta = vista.redes.meta_ads || {};
   const [cargaAbierta, setCargaAbierta] = useState(false);
   const mostrarCarga = cargaAbierta || !actual || cambiado.current;
 
@@ -240,7 +626,10 @@ function ResultadosRedes({ clientes, clienteInicial = '', onVolver }) {
     const aplicar = (b) => ({
       ...b,
       redes: { ...b.redes, meta_ads: { ...(b.redes.meta_ads || {}), ...r.totales, ...(r.moneda ? { moneda: r.moneda } : {}) } },
-      anuncios: r.anuncios,
+      // Las filas reemplazan las de su nivel (campañas, conjuntos o anuncios).
+      anuncios: R.juntarFilas(b.anuncios, r.anuncios, r.nivel),
+      // Con desglose por día, el avance queda exacto día por día.
+      ...(r.avance && r.avance.length ? { avance: R.juntarAvance(b.avance, r.avance) } : {}),
       fuentes: [...(b.fuentes || []), { red: 'meta_ads', tipo: 'csv', archivo: file.name.slice(0, 120), at: new Date().toISOString() }],
       // El informe llega hasta una fecha: los datos son «del 1 al» esa fecha.
       ...(r.corte ? { corte: r.corte } : {}),
@@ -248,7 +637,9 @@ function ResultadosRedes({ clientes, clienteInicial = '', onVolver }) {
     const avisosCsv = r.corte && r.mes && !R.enCurso(r.mes, hoy)
       ? [...r.avisos, `El informe llega al ${Number(r.corte.slice(8, 10))} y ${R.nombreMes(r.mes)} ya cerró: faltan días. Exportalo del 1 al ${R.ultimoDia(r.mes)}.`]
       : r.avisos;
-    const mensajeCsv = `CSV leído: ${r.anuncios.length} anuncios${r.corte ? `, datos al ${Number(r.corte.slice(8, 10))}` : ''}. Revisá y guardá.`;
+    // Por campaña, el mensaje de siempre (lo lee la carga diaria).
+    const cuantos = r.nivel && r.nivel !== 'campana' ? `${r.anuncios.length} ${r.nivel === 'conjunto' ? 'conjuntos de anuncios' : 'anuncios'}${r.avance && r.avance.length ? ' con desglose por día' : ''}` : `${r.anuncios.length} anuncios`;
+    const mensajeCsv = `CSV leído: ${cuantos}${r.corte ? `, datos al ${Number(r.corte.slice(8, 10))}` : ''}. Revisá y guardá.`;
     if (r.mes && r.mes !== mes) {
       const ok = await uiConfirm({ title: 'El informe es de otro mes', message: `El CSV es de ${R.nombreMes(r.mes)}. ¿Lo cargo en ${R.nombreMes(r.mes)}?`, confirmLabel: `Ir a ${R.nombreMes(r.mes)}` });
       if (!ok) return;
@@ -261,6 +652,7 @@ function ResultadosRedes({ clientes, clienteInicial = '', onVolver }) {
     setRed('meta_ads');
     setAvisos(avisosCsv);
     setMensaje(mensajeCsv);
+    if (r.nivel) setNivel(r.nivel);
   };
 
   const guardarMes = async () => {
@@ -286,10 +678,42 @@ function ResultadosRedes({ clientes, clienteInicial = '', onVolver }) {
   const ultimaFuente = (actual && actual.fuentes && actual.fuentes.length) ? actual.fuentes[actual.fuentes.length - 1] : null;
   const redDef = R.REDES.find(x => x.id === red);
   const valorRed = borrador.redes[red] || {};
+  const cuandoCargo = (f) => {
+    if (!f || !f.at) return '';
+    const t = new Date(f.at);
+    return Number.isNaN(t.getTime()) ? '' : t.toLocaleString('es-HN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+  };
 
   if (!lista.length) {
     return <div className="panel crop"><div className="panel-body dim">Todavía no hay clientes. Creá uno en Clientes para cargar sus resultados.</div></div>;
   }
+
+  // Cifras del mes. La inversión no es buena ni mala: va en gris.
+  const leadsDia = hayPauta && diaDatos > 0 ? Math.round(s.resultados / diaDatos) : null;
+  const cifras = hayPauta ? [
+    { l: 'Leads', v: fmtN(s.resultados), sub: s.leads > 0 && s.mensajes > 0 ? `${fmtN(s.mensajes)} por mensaje · ${fmtN(s.leads)} por formulario` : (s.leads > 0 ? 'por formulario' : 'cada conversación es un lead'), delta: <Delta valor={d('resultados')} contra={contraTxt} />, acento: true },
+    { l: 'Costo por lead', v: s.costoPorResultado !== null ? fmtPlata(s.moneda, s.costoPorResultado) : '—', delta: <Delta valor={d('costoPorResultado')} alReves contra={contraTxt} /> },
+    { l: 'Inversión', v: fmtInversion(s.inversion), delta: <Delta valor={d('inversion')} neutro contra={contraTxt} /> },
+    { l: 'Leads por día', v: fmtN(leadsDia), sub: sem ? `${fmtN(Math.round(sem.ultima.resultados / 7))} en los últimos 7 días` : `promedio de ${diaDatos} ${diaDatos === 1 ? 'día' : 'días'}` },
+    cierre && { l: 'Cierre estimado', v: `${fmtN(cierre.resultados)} leads`, sub: `${fmtPlata(cierre.moneda || monedaPauta, cierre.inversion)} de pauta si sigue ${cierre.ritmo === 'semana' ? 'como los últimos 7 días' : 'al ritmo del mes'}` },
+  ].filter(Boolean) : [];
+  // Entrega de la cuenta (sólo si la carga la trae).
+  const alc = typeof pauta.alcance === 'number' && pauta.alcance > 0 ? pauta.alcance : null;
+  const imp = typeof pauta.impresiones === 'number' && pauta.impresiones > 0 ? pauta.impresiones : null;
+  const inv = s.moneda ? s.inversion[s.moneda] : null;
+  // Sin impresiones no hay entrega completa (los clics solos son de alguna campaña).
+  const entrega = imp ? [
+    alc && { l: 'Alcance', v: fmtN(alc), sub: alc && (vista.anuncios || []).length > 1 ? 'suma de las filas' : '' },
+    { l: 'Impresiones', v: fmtN(imp) },
+    alc && { l: 'Frecuencia', v: (imp / alc).toFixed(1), sub: 'veces por persona' },
+    inv && { l: 'CPM', v: fmtPlata(monedaPauta, Math.round((inv / imp) * 100000) / 100), sub: 'costo por mil impresiones' },
+    pauta.clics > 0 && { l: 'CTR', v: `${Math.round((pauta.clics / imp) * 10000) / 100} %`, sub: 'clics en el enlace' },
+    pauta.clics > 0 && inv && { l: 'Costo por clic', v: fmtPlata(monedaPauta, Math.round((inv / pauta.clics) * 100) / 100) },
+  ].filter(Boolean) : [];
+  const hayOrganico = typeof s.reproducciones === 'number' || typeof s.interacciones === 'number' || typeof s.seguidoresNuevos === 'number';
+  const ca = hayPauta ? R.contraAnterior(docsVista, mes, hoy) : null;
+  // La hora ya termina en «a. m.»: el punto final sólo si falta.
+  const descPauta = `Meta Ads y redes, ${cerrado ? `todo ${R.nombreMes(mes)}` : `del 1 al ${diasVista} de ${R.nombreMes(mes).split(' ')[0]}`}${ultimaFuente ? ` · última carga ${cuandoCargo(ultimaFuente)}${ultimaFuente.tipo === 'csv' ? ' (CSV)' : ''}` : ''}`;
 
   return (
     <div className="resultados">
@@ -299,7 +723,11 @@ function ResultadosRedes({ clientes, clienteInicial = '', onVolver }) {
             ? <button className="resultados-volver" onClick={onVolver}><Icon name="arrow-l" size={11} /> Clientes</button>
             : <div className="page-kicker">Clientes</div>}
           <div className="page-title">Resultados{cliente ? <span className="resultados-titulo-cliente"> · {cliente.nombre}</span> : null}</div>
-          <div className="page-desc">Datos netos de cada mes calendario (del 1 al último día), aparte del plan vendido. Se cargan a mano o con el CSV de Meta Ads.</div>
+          <div className="page-desc">
+            {hayPauta
+              ? (descPauta.endsWith('.') ? descPauta : `${descPauta}.`)
+              : 'Datos netos de cada mes calendario, aparte del plan vendido. Se cargan con el CSV de Meta Ads o a mano.'}
+          </div>
         </div>
         <div className="resultados-controles">
           <select className="select" value={clienteId} onChange={e => setClienteId(e.target.value)} aria-label="Cliente">
@@ -316,182 +744,76 @@ function ResultadosRedes({ clientes, clienteInicial = '', onVolver }) {
       {estado === 'sin-acceso' && <div className="panel crop" style={{ marginBottom: 16 }}><div className="panel-body dim">Sólo el equipo comercial ve los resultados (hay montos de pauta).</div></div>}
       {estado === 'error' && <div className="panel crop" style={{ marginBottom: 16 }}><div className="panel-body" style={{ color: 'var(--danger)' }}>No se pudieron leer los resultados. Recargá la página.</div></div>}
 
-      {alertas.length > 0 && (
-        <div className="resultados-alertas" role="status">
-          {alertas.map((a, i) => <div key={i} className="resultados-alerta"><span className="resultados-punto" aria-hidden="true" />{a.texto}</div>)}
-        </div>
-      )}
+      {hayPauta ? (
+        <>
+          <Diagnostico items={diag} cerrado={cerrado} />
 
-      {typeof s.resultados === 'number' && (
-        <div className="resultados-hero">
-          <div className="panel crop">
-            <div className="panel-head"><div className="panel-title">Leads · <span className="dim">un mensaje es un lead</span></div></div>
-            <div className="panel-body">
-              <div className="rh-cifras">
-                <div className="rh-bloque">
-                  <div className="rh-num">{fmtN(s.resultados)}</div>
-                  <div className="rh-sub">{fmtN(s.mensajes || 0)} por mensaje · {fmtN(s.leads || 0)} por formulario</div>
-                  <Delta valor={d('resultados')} contra={contraTxt} />
-                </div>
-                <div className="rh-bloque">
-                  <div className="rh-etq">Costo por lead</div>
-                  <div className="rh-num rh-num--m">{s.costoPorResultado !== null ? fmtPlata(s.moneda, s.costoPorResultado) : '—'}</div>
-                  <Delta valor={d('costoPorResultado')} alReves contra={contraTxt} />
-                </div>
-                <div className="rh-bloque">
-                  <div className="rh-etq">Inversión</div>
-                  <div className="rh-num rh-num--m">{fmtInversion(s.inversion)}</div>
-                  <Delta valor={d('inversion')} alReves contra={contraTxt} />
-                </div>
-                {!cerrado && (
-                  <div className="rh-bloque rh-bloque--mes">
-                    <div className="rh-etq">Día {diasVista} de {ultimoDiaMes}</div>
-                    <div className="rh-barra"><span style={{ width: `${Math.round((diasVista / ultimoDiaMes) * 100)}%` }} /></div>
-                    {proy && proy.resultados !== null && <div className="rh-sub">Al ritmo de hoy cierra con <b className="mono">{fmtN(proy.resultados)}</b> leads{proyInversion ? <> y <b className="mono">{proyInversion}</b> de pauta</> : null}</div>}
-                  </div>
-                )}
+          <div className="rs-cifras">
+            {cifras.map(x => (
+              <div key={x.l} className={`kpi rs-cifra${x.acento ? ' rs-cifra--acento' : ''}`}>
+                <div className="label">{x.l}</div>
+                <div className="value">{x.v}</div>
+                {x.sub && <div className="rs-cifra-sub">{x.sub}</div>}
+                {x.delta}
               </div>
-              <CurvaLeads puntos={puntos} ultimoDia={ultimoDiaMes} proyeccion={proy ? proy.resultados : null} anteriorTotal={anteriorTotal} anteriorDias={R.ultimoDia(R.mesAnterior(mes))} hoyDia={cerrado ? 0 : diasVista} />
-              <div className="rc-leyenda">
-                <span><i className="rcl-linea" />Leads acumulados</span>
-                {!cerrado && proy && <span><i className="rcl-proy" />Si sigue igual</span>}
-                {anteriorTotal > 0 && <span><i className="rcl-ant" />Ritmo del mes anterior</span>}
-              </div>
-            </div>
+            ))}
           </div>
-          {camp.filas.length > 0 && (
-            <div className="panel crop">
-              <div className="panel-head"><div className="panel-title">Dónde va la pauta · <span className="dim">{fmtPlata(monedaPauta, camp.total)}</span></div></div>
+          {entrega.length > 0 && (
+            <div className="rs-entrega" aria-label="Entrega de los anuncios">
+              {entrega.map(x => <div key={x.l}><span className="dim">{x.l}</span><b className="mono">{x.v}</b>{x.sub && <small className="dim">{x.sub}</small>}</div>)}
+            </div>
+          )}
+
+          <div className="rs-dos">
+            <div className="panel crop rs-curva">
+              <div className="panel-head"><div className="panel-title">Leads del mes <span className="dim">· acumulados{!cerrado && cierre ? ', y hacia dónde va' : ''}</span></div></div>
               <div className="panel-body">
-                <RepartoPauta filas={camp.filas} />
-                <div className="rh-extremos">
-                  {mejor && <div className="rh-extremo"><span className="rh-etq">Lead más barato</span><b>{mejor.nombre}</b><span className="mono" style={{ color: 'var(--ok)' }}>{fmtPlata(monedaPauta, mejor.costoPorLead)} por lead</span></div>}
-                  {peor && <div className="rh-extremo"><span className="rh-etq">Lead más caro</span><b>{peor.nombre}</b><span className="mono" style={{ color: 'var(--danger)' }}>{fmtPlata(monedaPauta, peor.costoPorLead)} por lead</span></div>}
-                  {camp.promedio !== null && <div className="rh-extremo"><span className="rh-etq">Promedio</span><span className="mono">{fmtPlata(monedaPauta, camp.promedio)} por lead · {camp.filas.length} campañas</span></div>}
+                <CurvaLeads puntos={puntos} ultimoDia={ultimoDiaMes} proyeccion={cierre ? cierre.resultados : (proy ? proy.resultados : null)} anteriorTotal={anteriorTotal} anteriorDias={R.ultimoDia(R.mesAnterior(mes))} hoyDia={cerrado ? 0 : diasVista} />
+                <div className="rc-leyenda">
+                  <span><i className="rcl-linea" />Leads acumulados</span>
+                  {!cerrado && (cierre || proy) && <span><i className="rcl-proy" />{cierre && cierre.ritmo === 'semana' ? 'Si sigue como los últimos 7 días' : 'Si sigue igual'}</span>}
+                  {anteriorTotal > 0 && <span><i className="rcl-ant" />Ritmo de {mesAnt}</span>}
                 </div>
+                <ContraAnterior ca={ca} s={s} moneda={monedaPauta} mesAnt={mesAnt} mesNombre={R.nombreMes(mes).split(' ')[0]} ritmoTxt={cierre && cierre.ritmo === 'semana' ? 'los últimos 7 días' : 'este mes'} />
               </div>
             </div>
-          )}
-        </div>
-      )}
-
-      {/* Sólo lo que tiene datos (pedido de Ángel): una tarjeta en «—» no dice
-          nada, y las ventas reportadas no se siguen (el cliente no las comparte).
-          Con datos, leads, costo e inversión van en el panel de arriba. */}
-      {(typeof s.resultados !== 'number' || (typeof s.alcance === 'number' && s.alcance > 0) || typeof s.seguidoresNuevos === 'number' || typeof s.reproducciones === 'number' || typeof s.interacciones === 'number') && (
-        <div className="kpi-grid resultados-kpis">
-          {typeof s.resultados !== 'number' && <div className="kpi"><div className="label">Inversión en pauta</div><div className="value">{fmtInversion(s.inversion)}</div></div>}
-          {typeof s.resultados !== 'number' && <div className="kpi accent"><div className="label">Leads</div><div className="value">—</div></div>}
-          {typeof s.resultados !== 'number' && <div className="kpi"><div className="label">Costo por lead</div><div className="value">—</div></div>}
-          {typeof s.reproducciones === 'number' && <div className="kpi"><div className="label">Visualizaciones</div><div className="value">{fmtN(s.reproducciones)}</div><Delta valor={d('reproducciones')} contra={contraTxt} /><Proyeccion texto={proy && proy.reproducciones !== null ? fmtN(proy.reproducciones) : null} /></div>}
-          {typeof s.interacciones === 'number' && <div className="kpi"><div className="label">Interacciones</div><div className="value">{fmtN(s.interacciones)}</div><Delta valor={d('interacciones')} contra={contraTxt} /><Proyeccion texto={proy && proy.interacciones !== null ? fmtN(proy.interacciones) : null} /></div>}
-          {typeof s.alcance === 'number' && s.alcance > 0 && <div className="kpi"><div className="label">Alcance (sumado)</div><div className="value">{fmtN(s.alcance)}</div><Delta valor={d('alcance')} contra={contraTxt} /></div>}
-          {typeof s.seguidoresNuevos === 'number' && <div className="kpi"><div className="label">Seguidores nuevos</div><div className="value">{fmtN(s.seguidoresNuevos)}</div><Delta valor={d('seguidoresNuevos')} contra={contraTxt} /><Proyeccion texto={proy && proy.seguidoresNuevos !== null ? fmtN(proy.seguidoresNuevos) : null} /></div>}
-        </div>
-      )}
-
-      {camp.filas.length > 0 && (
-        <div className="panel crop" style={{ marginBottom: 20 }}>
-          <div className="panel-head" style={{ flexWrap: 'wrap', gap: 8 }}>
-            <div className="panel-title">Campañas · <span className="dim">{camp.filas.length} · costo por lead contra el promedio{camp.promedio !== null ? ` (${fmtPlata(monedaPauta, camp.promedio)})` : ''}</span></div>
+            <PanelSemana sem={sem} dias={dias14} moneda={monedaPauta} cerrado={cerrado} />
           </div>
-          <div className="panel-body" style={{ overflowX: 'auto' }}>
-            <div className="rc-campanas" role="table" aria-label="Campañas del mes">
-              <div className="rcc-fila rcc-cab" role="row">
-                <span role="columnheader" />
-                <span role="columnheader">Campaña</span>
-                <span role="columnheader">Inversión</span>
-                <span role="columnheader" className="num">Leads</span>
-                <span role="columnheader" className="num">Costo / lead</span>
-              </div>
-              {camp.filas.map(f => {
-                const e = ESTADO_CAMPANA[f.estado];
-                return (
-                  <div key={f.id || f.nombre} className={`rcc-fila rcc-${f.estado}`} role="row">
-                    <span role="cell"><i className="rcc-punto" style={{ background: e.color }} title={e.texto} /></span>
-                    <span role="cell" className="rcc-nombre" title={f.nombre}>{f.nombre}</span>
-                    <span role="cell" className="rcc-inv">
-                      <span className="rcc-barra"><span style={{ width: `${Math.max(2, (f.inversion / maxInvCamp) * 100)}%`, background: e.color }} /></span>
-                      <span className="mono">{fmtPlata(monedaPauta, f.inversion)}</span>
-                      <span className="mono dim rcc-pct">{f.participacion} %</span>
-                    </span>
-                    <span role="cell" className="num mono">{f.leads > 0 ? fmtN(f.leads) : (f.clics > 0 ? <span className="dim">{fmtN(f.clics)} clics</span> : '0')}</span>
-                    <span role="cell" className="num">
-                      {f.costoPorLead !== null
-                        ? <span className="rcc-chip mono" style={{ color: e.color, borderColor: e.color }}>{fmtPlata(monedaPauta, f.costoPorLead)}{f.veces !== null && f.veces > 1.5 ? ` · ${f.veces}×` : ''}</span>
-                        : <span className="rcc-chip mono" style={{ color: e.color, borderColor: e.color }}>{f.estado === 'otro' ? 'otro objetivo' : 'sin leads'}</span>}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-      )}
 
-      <div className="metrics-grid-2">
-        <div className="panel crop">
-          <div className="panel-head" style={{ flexWrap: 'wrap', gap: 8 }}>
-            <div className="panel-title">Cargar · <span className="dim">{R.nombreMes(mes).toUpperCase()}</span></div>
-            <label className="btn sm" style={{ marginLeft: 'auto', cursor: 'pointer' }} title="Administrador de anuncios › Exportar › CSV, del 1 a la fecha de hoy (o al último día si el mes ya cerró)">
-              <Icon name="dl" size={11} /> Importar CSV de Meta Ads
-              <input type="file" accept=".csv,text/csv" style={{ display: 'none' }} onChange={e => { importarCsv(e.target.files && e.target.files[0]); e.target.value = ''; }} />
-            </label>
-            {actual && !cambiado.current && (
-              <button className="btn sm" onClick={() => setCargaAbierta(v => !v)} aria-expanded={mostrarCarga}>{mostrarCarga ? 'Cerrar' : 'Editar a mano'}</button>
-            )}
-          </div>
-          {!mostrarCarga && (
-            <div className="panel-body dim mono" style={{ fontSize: 'var(--fs-s)' }}>
-              {mensaje || (ultimaFuente ? `Última carga: ${ultimaFuente.tipo === 'csv' ? `CSV ${ultimaFuente.archivo || ''}` : 'manual'} · ${String(ultimaFuente.at || '').slice(0, 10)}` : '')}
-              {actual && actual.corte ? ` · datos al ${Number(actual.corte.slice(8, 10))}` : ''}
-              {actual && actual.notas ? <div className="resultados-nota">{actual.notas}</div> : null}
+          {campFino.filas.length > 0 && (
+            <div className="rs-dos rs-dos--parejo">
+              <PanelTiendas z={z} moneda={monedaPauta} />
+              <PanelRanking rk={rk} moneda={monedaPauta} nivel={fino} promedio={campFino.promedio} />
             </div>
           )}
-          {mostrarCarga && <div className="panel-body">
-            {!cerrado && (
-              <label className="field resultados-corte" title="Hasta qué día llegan los datos que cargás (el informe de Meta del 1 a esa fecha)">
-                <span>Datos del 1 al</span>
-                <input className="input mono" type="date" min={`${mes}-01`} max={hoy} value={borrador.corte || hoy} style={{ colorScheme: 'dark' }}
-                  onChange={e => { cambiado.current = true; setBorrador(b => ({ ...b, corte: e.target.value || hoy })); }} />
-              </label>
-            )}
-            <div className="segmented resultados-redes" role="tablist" aria-label="Red">
-              {R.REDES.map(x => (
-                <button key={x.id} role="tab" aria-selected={red === x.id} className={red === x.id ? 'on' : ''} onClick={() => setRed(x.id)}>
-                  {x.label}{borrador.redes[x.id] && Object.keys(borrador.redes[x.id]).some(k => k !== 'moneda' && borrador.redes[x.id][k] !== '' && borrador.redes[x.id][k] !== undefined) ? ' ·' : ''}
-                </button>
-              ))}
-            </div>
-            <div className="resultados-campos">
-              {redDef.pauta && (
-                <label className="field"><span>Moneda</span>
-                  <select className="select" value={valorRed.moneda || 'USD'} onChange={e => setCampo(red, 'moneda', e.target.value)}>
-                    {R.MONEDAS.map(m => <option key={m} value={m}>{m}</option>)}
-                  </select>
-                </label>
-              )}
-              {redDef.campos.map(campo => (
-                <label key={campo} className="field" title={R.METRICAS[campo].ayuda}>
-                  <span>{R.METRICAS[campo].label}</span>
-                  <input className="input mono" inputMode="decimal" placeholder="—" value={valorRed[campo] ?? ''} onChange={e => setCampo(red, campo, e.target.value)} />
-                </label>
-              ))}
-            </div>
-            <label className="field" style={{ marginTop: 14 }}><span>Notas del mes</span>
-              <textarea className="textarea" rows="2" value={borrador.notas} placeholder="Qué pasó este mes: campaña especial, feriado, cambio de oferta…" onChange={e => { cambiado.current = true; aMano.current = true; setBorrador(b => ({ ...b, notas: e.target.value })); }} /></label>
-            {avisos.length > 0 && <div className="resultados-avisos">{avisos.map((a, i) => <div key={i}>· {a}</div>)}</div>}
-            <div className="resultados-pie">
-              <span className="dim mono" style={{ fontSize: 'var(--fs-s)' }}>
-                {mensaje || (ultimaFuente ? `Última carga: ${ultimaFuente.tipo === 'csv' ? `CSV ${ultimaFuente.archivo || ''}` : 'manual'} · ${String(ultimaFuente.at || '').slice(0, 10)}` : 'Sin datos cargados para este mes')}
-              </span>
-              <button className="btn primary" onClick={guardarMes} disabled={guardando || estado === 'sin-acceso'}>{guardando ? 'Guardando…' : `Guardar ${R.nombreMes(mes)}`}</button>
-            </div>
-          </div>}
-        </div>
 
+          <PanelDetalle vista={vista} nivel={nivel} setNivel={setNivel} anterior={anterior} moneda={monedaPauta} mesAnt={mesAntCorto} cuenta={s.costoPorResultado} />
+        </>
+      ) : (
+        <div className="panel crop rs-sin-datos">
+          <div className="panel-body">
+            <b>Todavía no hay datos de pauta de {R.nombreMes(mes)}.</b>
+            <span className="dim">Importá el CSV del Administrador de anuncios abajo, en «Cargar datos»: por campaña, por conjunto o por anuncio, con o sin desglose por día.</span>
+          </div>
+        </div>
+      )}
+
+      {/* Orgánico: sólo lo que tiene datos (una tarjeta en «—» no dice nada). */}
+      {hayOrganico && (
+        <div className="rs-organico">
+          <div className="rs-seccion">Orgánico <span className="dim">· Facebook e Instagram</span></div>
+          <div className="kpi-grid resultados-kpis">
+            {typeof s.reproducciones === 'number' && <div className="kpi"><div className="label">Visualizaciones</div><div className="value">{fmtN(s.reproducciones)}</div><Delta valor={d('reproducciones')} contra={contraTxt} /><Proyeccion texto={proy && proy.reproducciones !== null ? fmtN(proy.reproducciones) : null} /></div>}
+            {typeof s.interacciones === 'number' && <div className="kpi"><div className="label">Interacciones</div><div className="value">{fmtN(s.interacciones)}</div><Delta valor={d('interacciones')} contra={contraTxt} /><Proyeccion texto={proy && proy.interacciones !== null ? fmtN(proy.interacciones) : null} /></div>}
+            {typeof s.alcance === 'number' && s.alcance > 0 && <div className="kpi"><div className="label">Alcance (sumado)</div><div className="value">{fmtN(s.alcance)}</div><Delta valor={d('alcance')} contra={contraTxt} /></div>}
+            {typeof s.seguidoresNuevos === 'number' && <div className="kpi"><div className="label">Seguidores nuevos</div><div className="value">{fmtN(s.seguidoresNuevos)}</div><Delta valor={d('seguidoresNuevos')} contra={contraTxt} /><Proyeccion texto={proy && proy.seguidoresNuevos !== null ? fmtN(proy.seguidoresNuevos) : null} /></div>}
+          </div>
+        </div>
+      )}
+
+      <div className="metrics-grid-2 rs-abajo">
         <div className="panel crop">
-          <div className="panel-head"><div className="panel-title">últimos 6 meses · <span className="dim">{cliente ? cliente.nombre.toUpperCase() : ''}</span></div></div>
+          <div className="panel-head"><div className="panel-title">Últimos 6 meses <span className="dim">· {cliente ? cliente.nombre : ''}</span></div></div>
           <div className="panel-body" style={{ overflowX: 'auto' }}>
             <table className="resultados-tabla">
               <thead><tr><th>Mes</th><th>Inversión</th><th>Leads</th><th>Costo / lead</th>{hayAlcance && <th>Alcance</th>}{haySeguidores && <th>Seguidores</th>}</tr></thead>
@@ -515,30 +837,95 @@ function ResultadosRedes({ clientes, clienteInicial = '', onVolver }) {
             </table>
           </div>
         </div>
+
+        {(vista.avance || []).length > 0 ? (
+          <div className="panel crop">
+            <div className="panel-head"><div className="panel-title">Avance del mes <span className="dim">· cada carga, acumulado a su fecha</span></div></div>
+            <div className="panel-body" style={{ overflowX: 'auto' }}>
+              <table className="resultados-tabla">
+                <thead><tr><th>Datos al</th><th>Inversión</th><th>Leads</th><th>Nuevos</th><th>Por día</th>{haySeguidores && <th>Seguidores nuevos</th>}</tr></thead>
+                <tbody>
+                  {[...vista.avance].reverse().map((a, i, arr) => {
+                    const prev = arr[i + 1];
+                    const nuevos = typeof a.resultados === 'number' ? a.resultados - (prev && typeof prev.resultados === 'number' ? prev.resultados : 0) : null;
+                    const nDias = prev ? diasEntre(prev.fecha, a.fecha) : Number(a.fecha.slice(8, 10));
+                    return (
+                      <tr key={a.fecha}>
+                        <td className="mono">{a.fecha.slice(8, 10)}/{a.fecha.slice(5, 7)}</td>
+                        <td className="mono">{a.inversion !== null && a.inversion !== undefined ? fmtPlata(a.moneda || 'USD', a.inversion) : '—'}</td>
+                        <td className="mono">{fmtN(a.resultados)}</td>
+                        <td className="mono dim">{nuevos !== null ? `+${fmtN(nuevos)}${nDias > 1 ? ` en ${nDias} días` : ''}` : '—'}</td>
+                        <td className="mono">{nuevos !== null && nDias > 0 ? fmtN(Math.round(nuevos / nDias)) : '—'}</td>
+                        {haySeguidores && <td className="mono">{fmtN(a.seguidoresNuevos)}</td>}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : <div />}
       </div>
 
-      {!cerrado && (vista.avance || []).length > 0 && (
-        <div className="panel crop" style={{ marginTop: 20 }}>
-          <div className="panel-head"><div className="panel-title">Avance del mes · <span className="dim">cada carga, acumulado a su fecha</span></div></div>
-          <div className="panel-body" style={{ overflowX: 'auto' }}>
-            <table className="resultados-tabla">
-              <thead><tr><th>Datos al</th><th>Inversión</th><th>Leads</th>{hayAlcance && <th>Alcance</th>}{haySeguidores && <th>Seguidores nuevos</th>}</tr></thead>
-              <tbody>
-                {[...vista.avance].reverse().map(a => (
-                  <tr key={a.fecha}>
-                    <td className="mono">{a.fecha.slice(8, 10)}/{a.fecha.slice(5, 7)}</td>
-                    <td className="mono">{a.inversion !== null && a.inversion !== undefined ? fmtPlata(a.moneda || 'USD', a.inversion) : '—'}</td>
-                    <td className="mono">{fmtN(a.resultados)}</td>
-                    {hayAlcance && <td className="mono">{fmtN(a.alcance)}</td>}
-                    {haySeguidores && <td className="mono">{fmtN(a.seguidoresNuevos)}</td>}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+      <div className="panel crop rs-carga">
+        <div className="panel-head" style={{ flexWrap: 'wrap', gap: 8 }}>
+          <div className="panel-title">Cargar datos <span className="dim">· {R.nombreMes(mes)}</span></div>
+          <label className="btn sm" style={{ marginLeft: 'auto', cursor: 'pointer' }} title="Administrador de anuncios › Exportar › CSV, del 1 a la fecha de hoy (o al último día si el mes ya cerró). Sirve por campaña, por conjunto o por anuncio, con o sin desglose por día.">
+            <Icon name="dl" size={11} /> Importar CSV de Meta Ads
+            <input type="file" accept=".csv,text/csv" style={{ display: 'none' }} onChange={e => { importarCsv(e.target.files && e.target.files[0]); e.target.value = ''; }} />
+          </label>
+          {actual && !cambiado.current && (
+            <button className="btn sm" onClick={() => setCargaAbierta(v => !v)} aria-expanded={mostrarCarga}>{mostrarCarga ? 'Cerrar' : 'Editar a mano'}</button>
+          )}
         </div>
-      )}
-
+        {!mostrarCarga && (
+          <div className="panel-body dim" style={{ fontSize: 13 }}>
+            {mensaje || (ultimaFuente ? `Última carga: ${ultimaFuente.tipo === 'csv' ? `CSV ${ultimaFuente.archivo || ''}` : 'manual'} · ${cuandoCargo(ultimaFuente)}` : '')}
+            {actual && actual.corte ? ` · datos al ${Number(actual.corte.slice(8, 10))}` : ''}
+            {actual && actual.notas ? <div className="resultados-nota">{actual.notas}</div> : null}
+          </div>
+        )}
+        {mostrarCarga && <div className="panel-body">
+          {!cerrado && (
+            <label className="field resultados-corte" title="Hasta qué día llegan los datos que cargás (el informe de Meta del 1 a esa fecha)">
+              <span>Datos del 1 al</span>
+              <input className="input mono" type="date" min={`${mes}-01`} max={hoy} value={borrador.corte || hoy} style={{ colorScheme: 'dark' }}
+                onChange={e => { cambiado.current = true; setBorrador(b => ({ ...b, corte: e.target.value || hoy })); }} />
+            </label>
+          )}
+          <div className="segmented resultados-redes" role="tablist" aria-label="Red">
+            {R.REDES.map(x => (
+              <button key={x.id} role="tab" aria-selected={red === x.id} className={red === x.id ? 'on' : ''} onClick={() => setRed(x.id)}>
+                {x.label}{borrador.redes[x.id] && Object.keys(borrador.redes[x.id]).some(k => k !== 'moneda' && borrador.redes[x.id][k] !== '' && borrador.redes[x.id][k] !== undefined) ? ' ·' : ''}
+              </button>
+            ))}
+          </div>
+          <div className="resultados-campos">
+            {redDef.pauta && (
+              <label className="field"><span>Moneda</span>
+                <select className="select" value={valorRed.moneda || 'USD'} onChange={e => setCampo(red, 'moneda', e.target.value)}>
+                  {R.MONEDAS.map(m => <option key={m} value={m}>{m}</option>)}
+                </select>
+              </label>
+            )}
+            {redDef.campos.map(campo => (
+              <label key={campo} className="field" title={R.METRICAS[campo].ayuda}>
+                <span>{R.METRICAS[campo].label}</span>
+                <input className="input mono" inputMode="decimal" placeholder="—" value={valorRed[campo] ?? ''} onChange={e => setCampo(red, campo, e.target.value)} />
+              </label>
+            ))}
+          </div>
+          <label className="field" style={{ marginTop: 14 }}><span>Notas del mes</span>
+            <textarea className="textarea" rows="2" value={borrador.notas} placeholder="Qué pasó este mes: campaña especial, feriado, cambio de oferta…" onChange={e => { cambiado.current = true; aMano.current = true; setBorrador(b => ({ ...b, notas: e.target.value })); }} /></label>
+          {avisos.length > 0 && <div className="resultados-avisos">{avisos.map((a, i) => <div key={i}>· {a}</div>)}</div>}
+          <div className="resultados-pie">
+            <span className="dim" style={{ fontSize: 13 }}>
+              {mensaje || (ultimaFuente ? `Última carga: ${ultimaFuente.tipo === 'csv' ? `CSV ${ultimaFuente.archivo || ''}` : 'manual'} · ${cuandoCargo(ultimaFuente)}` : 'Sin datos cargados para este mes')}
+            </span>
+            <button className="btn primary" onClick={guardarMes} disabled={guardando || estado === 'sin-acceso'}>{guardando ? 'Guardando…' : `Guardar ${R.nombreMes(mes)}`}</button>
+          </div>
+        </div>}
+      </div>
     </div>
   );
 }

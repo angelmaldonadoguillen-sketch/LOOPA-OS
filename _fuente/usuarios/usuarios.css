@@ -1,0 +1,75 @@
+/* ═══ Axioma · Usuarios (2026-12-10) ═══
+   Estética del sistema (shell/sistema.css): sin mayúsculas, rellenos suaves,
+   bordes casi invisibles. Colores en rgb() (el armado entibia algunos hex). */
+
+.usuarios .usr-panel { margin-bottom: 20px; }
+.usuarios .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* Personas */
+.usr-lista { display: flex; flex-direction: column; gap: 2px; padding-top: 6px; padding-bottom: 6px; }
+.usr-fila { display: flex; align-items: center; gap: 12px; padding: 10px 6px; border-radius: 10px; }
+.usr-fila + .usr-fila { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.045); }
+.usr-avatar {
+  flex: none; display: inline-flex; align-items: center; justify-content: center; overflow: hidden;
+  border-radius: 50%; color: rgb(255, 255, 255); font-size: 11px; font-weight: 600; letter-spacing: 0;
+}
+.usr-avatar img { width: 100%; height: 100%; object-fit: cover; }
+.usr-quien { flex: 1; min-width: 0; }
+.usr-nombre { font-size: var(--fs-m); font-weight: 500; color: var(--text); display: flex; align-items: center; gap: 8px; }
+.usr-sub { font-size: var(--fs-s); color: var(--muted); line-height: 1.45; overflow-wrap: anywhere; }
+.usr-vos {
+  font-size: 11px; font-weight: 500; color: var(--muted); padding: 1px 7px; border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+}
+.usr-tableros { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
+.usr-tablero {
+  font-size: 11px; color: rgba(255, 255, 255, 0.6); padding: 1px 8px; border-radius: 999px;
+  background: rgba(255, 255, 255, 0.055);
+}
+.usr-rango { width: 150px; flex: none; }
+.usr-rango-fijo { width: 150px; flex: none; font-size: var(--fs-s); color: var(--muted); padding-left: 10px; }
+.usr-quitar { flex: none; }
+.usr-cuenta {
+  margin-left: 8px; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 999px;
+  color: rgb(202, 152, 73); background: rgba(202, 152, 73, 0.16);
+}
+
+/* Tabla de permisos */
+.usr-base { font-size: var(--fs-s); color: var(--muted); line-height: 1.55; margin: 2px 0 14px; max-width: 68ch; }
+.usr-tabla-caja { overflow-x: auto; margin: 0 -4px; }
+.usr-tabla { width: 100%; border-collapse: separate; border-spacing: 0; min-width: 560px; }
+.usr-tabla th {
+  font-size: var(--fs-s); font-weight: 500; color: var(--muted); text-align: center;
+  padding: 6px 8px 10px; white-space: nowrap; width: 96px;
+}
+.usr-tabla th.usr-th-permiso { width: auto; text-align: left; }
+.usr-tabla td { padding: 10px 8px; vertical-align: middle; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.045); }
+.usr-tabla tr.usr-grupo td {
+  box-shadow: none; padding: 18px 8px 6px; font-size: var(--fs-s); font-weight: 600; color: var(--text);
+}
+.usr-tabla tbody tr.usr-grupo:first-child td { padding-top: 4px; }
+.usr-permiso { font-size: var(--fs-m); color: var(--text); }
+.usr-celda { text-align: center; }
+.usr-siempre { display: inline-flex; color: rgb(82, 158, 114); opacity: 0.85; }
+
+/* Interruptor (como el de Apple) */
+.usr-switch {
+  position: relative; display: inline-block; width: 36px; height: 22px; padding: 0; border: 0;
+  border-radius: 999px; background: rgba(255, 255, 255, 0.14); cursor: pointer;
+  transition: background 0.18s ease;
+}
+.usr-switch .usr-switch-bola {
+  position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 50%;
+  background: rgb(255, 255, 255); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+  transition: transform 0.18s ease;
+}
+.usr-switch.on { background: rgb(82, 158, 114); }
+.usr-switch.on .usr-switch-bola { transform: translateX(14px); }
+.usr-switch:disabled { cursor: default; opacity: 0.38; }
+.usr-switch:focus-visible { outline: 2px solid rgba(94, 135, 201, 0.8); outline-offset: 2px; }
+
+@media (max-width: 640px) {
+  .usr-fila { flex-wrap: wrap; }
+  .usr-quien { flex-basis: calc(100% - 50px); }
+  .usr-rango, .usr-rango-fijo { margin-left: 44px; }
+}

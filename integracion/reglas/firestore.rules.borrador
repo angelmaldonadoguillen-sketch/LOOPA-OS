@@ -81,6 +81,20 @@ service cloud.firestore {
       return approved() && userDoc().platformAdmin == true;
     }
 
+    // ── Rangos (2026-12-10) ──
+    // El Dueño (admin de plataforma) puede todo. El resto, lo que diga la
+    // copia de su rango en su perfil (`permisos`), que escribe sólo el Dueño
+    // desde Usuarios (ver frame_users: nadie se la cambia a sí mismo). Una
+    // cuenta de antes de los rangos, sin copia, es Colaborador con la tabla
+    // inicial: crea tareas y nada más (igual que LoopaPermisos.resolver).
+    function can(p) {
+      return isPlatformAdmin()
+             || (approved()
+                 && (userDoc().keys().hasAny(['permisos'])
+                     ? userDoc().permisos.get(p, false) == true
+                     : p == 'crearTareas'));
+    }
+
     function ws(wsId) {
       return get(/databases/$(database)/documents/frame_workspaces/$(wsId)).data;
     }
@@ -198,10 +212,18 @@ service cloud.firestore {
     // nadie fabrica una tarjeta "de una venta" ni la desvincula a mano.
     function provenanceKeys() {
       return ['sourceSystem', 'sourceSaleId', 'sourceSaleNumber', 'sourceSaleStatus', 'sourceLineIds',
-              'sourceEventId', 'sourceTemplateVersions', 'sourceWorkItems', 'idempotencyKey', 'integration'];
+              'sourceEventId', 'sourceTemplateVersions', 'sourceWorkItems', 'idempotencyKey', 'integration',
+              // LOOPA (ADR-0005): de dónde viene la tarjeta y cómo se comporta
+              // (normal, venta, puntos…). La escribe sólo el servidor.
+              'modalidad'];
     }
     function fromSale(data) {
       return data.get('sourceSystem', '') == 'loopa';
+    }
+    // Tarjeta pedida con puntos del cliente: no se borra; se devuelve por el
+    // servidor (loopaPointsRefund) o se archiva.
+    function fromPoints(data) {
+      return data.get('modalidad', {}).get('tipo', '') == 'puntos';
     }
     function clientOf(clientId) {
       return get(/databases/$(database)/documents/frame_clients/$(clientId)).data;
@@ -289,7 +311,10 @@ service cloud.firestore {
       allow create: if approved()
                     && request.resource.data.ownerId == myUid()
                     && request.resource.data.memberIds == [myUid()]
-                    && request.resource.data.kind in ['personal', 'team'];
+                    && request.resource.data.kind in ['personal', 'team']
+                    // Rangos: el tablero personal es de todos; uno de equipo,
+                    // sólo con «Tableros e invitaciones».
+                    && (request.resource.data.kind == 'personal' || can('tableros'));
 
       // Actualizar: cualquier miembro puede editar el tablero (nombre, etc.),
       // pero el dueño no se puede cambiar y el límite de 6 es infranqueable.
@@ -343,9 +368,23 @@ service cloud.firestore {
       // kanban_columns, project_types, display_settings. Antes eran
       // singletons globales en frame_config: con varios tableros, las
       // columnas de uno se le aplicaban a todos.
+      // Rangos: leer y sembrar la primera vez (columnas y tipos por defecto)
+      // es de todo miembro; cambiar la configuración de un tablero de equipo
+      // pide «Configurar el tablero». La rutina se tilda y se reinicia cada día
+      // (today, history): eso sí es de todos; sus tareas y el arrastre, no.
       match /config/{doc} {
-        allow read, write: if isMember(wsId)
-                           && doc in ['kanban_columns', 'project_types', 'display_settings', 'daily_routine'];
+        function configDoc() {
+          return doc in ['kanban_columns', 'project_types', 'display_settings', 'daily_routine'];
+        }
+        function configura() {
+          return ws(wsId).kind == 'personal' || can('configTablero');
+        }
+        allow read, create: if isMember(wsId) && configDoc();
+        allow update: if isMember(wsId) && configDoc()
+                      && (configura()
+                          || (doc == 'daily_routine'
+                              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['today', 'history'])));
+        allow delete: if isMember(wsId) && configDoc() && configura();
       }
 
     }
@@ -370,6 +409,8 @@ service cloud.firestore {
       allow create: if approved()
                     && ws(request.resource.data.workspaceId).ownerId == myUid()
                     && ws(request.resource.data.workspaceId).kind == 'team'
+                    // Rangos: invitar pide «Tableros e invitaciones».
+                    && can('tableros')
                     && inviteId == request.resource.data.workspaceId + '__' + request.resource.data.email;
 
       // La borra quien invitó (se arrepintió) o el invitado (al aceptar o
@@ -387,8 +428,13 @@ service cloud.firestore {
       // El borrado completo permanece reservado al tablero principal. Desde
       // otro tablero se puede dejar de mostrar, pero no destruir para todos.
       // LOOPA: una tarea generada por una venta no se borra (se archiva).
-      allow delete: if memberOfExisting() && !fromSale(resource.data);
+      // Rangos: borrar tarjetas pide «Borrar tarjetas»; trabajarlas no pide nada.
+      allow delete: if memberOfExisting() && !fromSale(resource.data) && !fromPoints(resource.data) && can('borrarTareas');
+      // Crear pide «Crear tareas», salvo restaurar de la papelera (la tarea
+      // vuelve con su id), que es de quien puede usar la papelera.
       allow create: if memberOfIncoming()
+                    && (can('crearTareas')
+                        || (can('borrarTareas') && exists(/databases/$(database)/documents/frame_trash/$(doc))))
                     // LOOPA: la procedencia la escribe sólo el servidor, y los
                     // ids loopa_* son suyos (ids.taskDocId): ocuparlos antes
                     // frenaría la producción de una venta.
@@ -507,7 +553,10 @@ service cloud.firestore {
         return ['legacyLoopaIds', 'hasSales'];
       }
       allow read:   if memberOfExisting();
-      allow delete: if memberOfExisting() && !resource.data.keys().hasAny(clientSalesKeys());
+      // Rangos: crear, cambiar y borrar fichas pide «Editar clientes»;
+      // publicar o quitar el portal (sólo esas marcas), «Portal del cliente».
+      allow delete: if memberOfExisting() && !resource.data.keys().hasAny(clientSalesKeys())
+                    && can('clientes');
       // Auditoría: quién creó o editó desde LOOPA lo escribe sólo el servidor.
       // createdAt sí puede venir al crear (FRAME crea así sus fichas), pero
       // después no cambia.
@@ -515,9 +564,14 @@ service cloud.firestore {
         return ['createdBy', 'updatedBy'];
       }
       allow create: if memberOfIncoming()
+                    && can('clientes')
                     && !request.resource.data.keys().hasAny(serverOwnedClientKeys().concat(clientAuthorKeys()))
                     && request.resource.data.get('id', doc) == doc;
       allow update: if memberOfExisting() && memberOfIncoming()
+                    && (can('clientes')
+                        || (can('portal')
+                            && request.resource.data.diff(resource.data).affectedKeys()
+                               .hasOnly(['portalToken', 'portalPublished', 'startDate', 'workspaceIds'])))
                     && !request.resource.data.diff(resource.data).affectedKeys().hasAny(serverOwnedClientKeys().concat(clientAuthorKeys()).concat(['createdAt']))
                     // El campo id, si cambia (fichas viejas sin id o con otro),
                     // sólo puede pasar a ser el id del documento.
@@ -538,9 +592,27 @@ service cloud.firestore {
     }
 
     // Catálogo: el equipo comercial lo lee; se escribe sólo desde el servidor
-    // (loopaSaveService), que nunca acepta la plantilla de producción.
+    // (loopaSaveService), que nunca acepta la plantilla de producción. Quien
+    // gasta puntos sin ser comercial no lo lee (trae precios y costos): pide
+    // a loopaPointsCatalog sólo nombres y puntos (ADR-0005).
     match /loopa_services/{serviceId} {
       allow read: if isCommercial();
+      allow create, update, delete: if false;
+    }
+
+    // LOOPA: sistema de puntos (ADR-0005). El saldo de cada cliente, sus
+    // movimientos y los pedidos con puntos los escribe sólo el servidor; los
+    // lee el equipo comercial y quien puede gastar puntos.
+    match /loopa_points/{clientId} {
+      allow read: if isCommercial() || can('puntos');
+      allow create, update, delete: if false;
+    }
+    match /loopa_point_moves/{moveId} {
+      allow read: if isCommercial() || can('puntos');
+      allow create, update, delete: if false;
+    }
+    match /loopa_point_orders/{orderId} {
+      allow read: if isCommercial() || can('puntos');
       allow create, update, delete: if false;
     }
 
@@ -558,6 +630,12 @@ service cloud.firestore {
       allow create, update: if doc == 'main' && isCommercial() && validCommercialConfig();
       allow create, update: if isPlatformAdmin()
                             && (doc != 'main' || validCommercialConfig())
+                            // Rangos: la tabla de permisos por rango (forma cerrada).
+                            && (doc != 'rangos'
+                                || (request.resource.data.keys().hasOnly(['tabla', 'updatedAt', 'updatedBy'])
+                                    && request.resource.data.tabla is map
+                                    && request.resource.data.tabla.keys().hasOnly(['comercial', 'coordinador', 'colaborador'])
+                                    && request.resource.data.updatedBy == myUid()))
                             && (doc != 'access'
                                 || (request.resource.data.keys().hasOnly(['commercialUids'])
                                     && request.resource.data.commercialUids is list
@@ -577,9 +655,12 @@ service cloud.firestore {
     // montos). Un documento por gasto; la app los edita y los borra. Lo que
     // trae la migración (legacyId, legacyRaw, migration) no se cambia ni se
     // inventa desde el navegador.
+    // Rangos: escribir gastos pide el permiso «Gastos». Leer sigue siendo del
+    // equipo comercial: la configuración comercial se lee junto con los gastos.
     match /loopa_expenses/{expenseId} {
-      allow read, delete: if isCommercial();
-      allow create, update: if isCommercial() && validExpense(expenseId);
+      allow read: if isCommercial();
+      allow delete: if isCommercial() && can('gastos');
+      allow create, update: if isCommercial() && can('gastos') && validExpense(expenseId);
     }
 
     // ── LOOPA: resultados del cliente en redes (2026-11-17) ─────
@@ -607,8 +688,9 @@ service cloud.firestore {
                && d.updatedAt == request.time
                && d.updatedBy == myUid();
       }
-      allow read, delete: if isCommercial();
-      allow create, update: if isCommercial() && validResult();
+      // Rangos: verlos y cargarlos pide «Resultados de clientes».
+      allow read, delete: if isCommercial() && can('resultados');
+      allow create, update: if isCommercial() && can('resultados') && validResult();
     }
 
     // Outbox, correlativo y corridas de migración: sólo el servidor.
@@ -841,10 +923,13 @@ service cloud.firestore {
       }
     }
 
+    // Rangos: mandar a la papelera, restaurar y vaciarla pide «Borrar
+    // tarjetas». Leer sigue siendo de los miembros (la app la escucha).
     match /frame_trash/{doc} {
-      allow read, delete: if memberOfExisting();
-      allow create:       if memberOfIncoming();
-      allow update:       if memberOfExisting() && memberOfIncoming();
+      allow read:   if memberOfExisting();
+      allow delete: if memberOfExisting() && can('borrarTareas');
+      allow create: if memberOfIncoming() && can('borrarTareas');
+      allow update: if memberOfExisting() && memberOfIncoming() && can('borrarTareas');
     }
 
     // ── Perfiles ─────────────────────────────────────────────────
@@ -861,13 +946,18 @@ service cloud.firestore {
       // y platformAdmin:true para tomar control de la plataforma.
       allow create: if signedIn() && myUid() == uid
                     && request.resource.data.status == 'pending'
-                    && request.resource.data.get('platformAdmin', false) == false;
+                    && request.resource.data.get('platformAdmin', false) == false
+                    // Rangos: el rango y sus permisos los pone el Dueño.
+                    && !request.resource.data.keys().hasAny(['rango', 'permisos']);
 
       // Editar el propio perfil sin poder auto-promoverse.
       allow update: if signedIn() && myUid() == uid
                     && request.resource.data.status == resource.data.status
                     && request.resource.data.get('platformAdmin', false)
-                       == resource.data.get('platformAdmin', false);
+                       == resource.data.get('platformAdmin', false)
+                    // Rangos: nadie se cambia el rango ni los permisos.
+                    && request.resource.data.get('rango', null) == resource.data.get('rango', null)
+                    && request.resource.data.get('permisos', null) == resource.data.get('permisos', null);
 
       // Aprobar, rechazar y dar de baja: sólo el admin de plataforma.
       // Antes lo podía hacer cualquier miembro activo, con lo cual el primer
