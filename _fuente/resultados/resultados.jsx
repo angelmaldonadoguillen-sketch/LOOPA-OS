@@ -12,10 +12,18 @@
 //   1. Qué mirar: el diagnóstico, de lo urgente a lo que conviene repetir.
 //   2. Las cifras del mes con su ritmo y el cierre estimado.
 //   3. La curva del mes y la semana contra la anterior, día por día.
-//   4. El costo por lead de cada tienda y los mejores y peores.
+//   4. El embudo del mes (personas → clics → leads → ventas) y los mejores
+//      y peores.
 //   5. El detalle por campaña, conjunto o anuncio (frecuencia, CTR y CPM
 //      cuando el informe los trae) contra el mes anterior.
 //   6. Orgánico, los últimos 6 meses, las cargas y el formulario.
+//
+// 2026-12-13 · Datos estándar para cualquier negocio (regla de Ángel): nada
+// pensado para un solo cliente. Se quitó «costo por lead de cada tienda», que
+// salía de nombres de lugares de Honduras en los conjuntos; en su lugar, el
+// embudo, que sirve igual para todos. Cargar a mano es escribir como se dice:
+// una casilla entiende «invertimos L 12 mil y llegaron 950 mensajes» y cada
+// campo acepta «15 mil», «1.5k» o «L 12,345.67».
 //
 // Cálculos en datos/resultados.js (LoopaResultados), probados con Node.
 // ═══════════════════════════════════════════════════════════════
@@ -88,7 +96,7 @@ function Delta({ valor, alReves = false, neutro = false, contra = 'vs mes anteri
 // Mes en curso: a cuánto llegaría el mes si sigue igual.
 const Proyeccion = ({ texto }) => (texto ? <div className="resultados-proy">→ {texto} al cierre</div> : null);
 
-// Semáforo de campañas, conjuntos, anuncios y tiendas (LoopaResultados.campanas).
+// Semáforo de campañas, conjuntos y anuncios (LoopaResultados.campanas).
 const ESTADO_CAMPANA = {
   bien: { color: 'var(--ok)', texto: 'Bajo el promedio' },
   ojo: { color: 'var(--warn)', texto: 'Hasta 1.5 veces el promedio' },
@@ -290,60 +298,61 @@ function ContraAnterior({ ca, s, moneda, mesAnt, mesNombre, ritmoTxt }) {
   );
 }
 
-// 4 · Costo por lead de cada tienda: la barra es el costo y la raya, el promedio.
-function PanelTiendas({ z, moneda }) {
-  const hay = z.filas.length > 0;
-  const g = z.general;
-  const nv = NOMBRE_NIVEL[z.nivel] || NOMBRE_NIVEL.campana;
-  const max = Math.max(1, z.promedio || 0, ...z.filas.map(f => f.costoPorLead || 0)) * 1.05;
+// 4 · Embudo del mes: el mismo para cualquier negocio (2026-12-13). Cada paso
+// con cuántos, la tasa contra el anterior y lo que costó. La barra va en
+// escala logarítmica para que se vean todos los pasos (de 160 mil personas a
+// 50 ventas). Al pie, el dato que falta (las ventas) o lo que volvió.
+const PASO_EMBUDO = {
+  alcance: { l: 'personas alcanzadas', costo: 'por cada mil personas' },
+  impresiones: { l: 'veces que se mostró', costo: 'por cada mil veces' },
+  clics: { l: 'hicieron clic', costo: 'por clic' },
+  leads: { l: 'escribieron o dejaron sus datos', costo: 'por lead' },
+  ventas: { l: 'compraron', costo: 'por venta' },
+};
+const DE_PASO = { alcance: 'de las personas', impresiones: 'de las veces', clics: 'de los que hicieron clic', leads: 'de los leads' };
+const HIZO = { clics: 'hizo clic', leads: 'escribió o dejó sus datos', ventas: 'compró' };
+const fmtTasa = (t) => `${t.toLocaleString('es-HN', { maximumFractionDigits: t < 1 ? 2 : 1 })} %`;
+function PanelEmbudo({ e, moneda, aprox, onVentas }) {
+  if (!e.pasos.length) return null;
+  const tope = Math.log10(e.pasos[0].valor + 1);
+  const unidad = moneda === 'HNL' ? 'lempira' : 'dólar';
   return (
-    <div className="panel crop rs-tiendas">
-      <div className="panel-head"><div className="panel-title">Costo por lead de cada tienda <span className="dim">· {hay ? `según el nombre de ${nv.los}` : 'sin datos por tienda'}</span></div></div>
+    <div className="panel crop rs-embudo">
+      <div className="panel-head"><div className="panel-title">Embudo del mes <span className="dim">· de la pauta a la venta</span></div></div>
       <div className="panel-body">
-        {hay && (
-          <div className="rs-tienda-lista">
-            {z.filas.map(f => {
-              const e = ESTADO_CAMPANA[f.estado];
-              return (
-                <div key={f.zona} className="rs-tienda">
-                  <div className="rs-tienda-nombre">
-                    <b>{f.zona}</b>
-                    <span className="dim">{f.filas.length} {f.filas.length === 1 ? nv.uno : nv.varios} · {fmtPlata(moneda, f.inversion)} · {f.participacion} %</span>
-                  </div>
-                  <div className="rs-tienda-barra" title={e.texto}>
-                    {f.costoPorLead !== null && <span className="rs-tienda-relleno" style={{ width: `${Math.max(2, (f.costoPorLead / max) * 100)}%`, background: e.color }} />}
-                    {z.promedio && <span className="rs-tienda-prom" style={{ left: `${(z.promedio / max) * 100}%` }} />}
-                  </div>
-                  <div className="rs-tienda-cifra">
-                    <b className="mono" style={{ color: e.color }}>{f.costoPorLead !== null ? fmtPlata(moneda, f.costoPorLead) : (f.estado === 'otro' ? `${fmtN(f.clics)} clics` : 'sin leads')}</b>
-                    <span className="dim mono">{f.leads ? `${fmtN(f.leads)} leads` : ''}</span>
-                  </div>
+        {e.pasos.map((p, i) => {
+          const def = PASO_EMBUDO[p.id];
+          const ant = e.pasos[i - 1];
+          const ancho = tope > 0 ? Math.max(4, Math.round((Math.log10(p.valor + 1) / tope) * 100)) : 4;
+          return (
+            <div key={p.id} className="rs-emb-paso">
+              {ant && p.tasa !== null && <div className="rs-emb-tasa">{fmtTasa(p.tasa)} {DE_PASO[ant.id]} {HIZO[p.id]}</div>}
+              <div className="rs-emb-fila">
+                <div>
+                  <div className="rs-emb-cifra"><b className="mono">{fmtN(p.valor)}</b><span>{def.l}{p.id === 'alcance' && aprox ? ' (aprox.)' : ''}</span></div>
+                  <div className="rs-emb-barra"><span style={{ width: `${ancho}%` }} /></div>
                 </div>
-              );
-            })}
-            {z.promedio && <div className="rs-tienda-leyenda"><i />Promedio de {nv.los}: {fmtPlata(moneda, z.promedio)} por lead</div>}
+                <div className="rs-emb-costo">
+                  <b className="mono">{p.costo !== null ? fmtPlata(moneda, p.costo) : '—'}</b>
+                  <small className="dim">{def.costo}</small>
+                </div>
+              </div>
+            </div>
+          );
+        })}
+        {e.faltaVentas ? (
+          <div className="rs-emb-pie">
+            <span>¿Cuántas ventas cerró el cliente este mes? Con ese dato sale el costo por venta y cuánto vuelve por cada {unidad} de pauta.</span>
+            <button className="btn sm" onClick={onVentas}>Cargar ventas</button>
           </div>
-        )}
-        {g && g.participacion > 0 && (
-          <div className="rs-tienda-general">
-            <span>Sin tienda en el nombre</span>
-            <span className="mono">{fmtPlata(moneda, g.inversion)} · {g.participacion} %</span>
-            <span className="mono">{g.costoPorLead !== null ? `${fmtPlata(moneda, g.costoPorLead)} por lead` : (g.estado === 'otro' ? 'otro objetivo' : 'sin leads')}</span>
+        ) : e.retorno !== null ? (
+          <div className="rs-emb-pie rs-emb-pie--ok">
+            <span>Vendió <b className="mono">{fmtPlata(moneda, e.monto)}</b>: cada {unidad} de pauta trajo <b className="mono">{fmtPlata(moneda, e.retorno)}</b> en ventas.</span>
           </div>
-        )}
-        {hay && g && g.participacion >= 50 && (
-          <div className="rs-nota">
-            El {g.participacion} % de la pauta va en {nv.varios} que no dicen la tienda. Para ver cada tienda, cargá el informe por conjunto de anuncios (un conjunto por tienda, con su nombre).
-          </div>
-        )}
-        {!hay && (
-          <div className="rs-tienda-pasos">
-            <div className="rs-tienda-pasos-tit">Ningún nombre de {nv.los} dice la tienda. Para ver el costo por lead de cada una:</div>
-            <ol>
-              <li>En el Administrador de anuncios, un conjunto de anuncios por tienda, con la tienda en el nombre (por ejemplo «Choluteca · mensajes»).</li>
-              <li>Exportá el informe por <b>conjunto de anuncios</b>, del 1 a hoy, con Alcance, Impresiones y Frecuencia.</li>
-              <li>Importalo en «Cargar datos»: cada tienda sale acá con su costo por lead, y su frecuencia en el detalle.</li>
-            </ol>
+        ) : (
+          <div className="rs-emb-pie">
+            <span>Con el monto vendido sale cuánto vuelve por cada {unidad} de pauta.</span>
+            <button className="btn sm" onClick={onVentas}>Cargar monto</button>
           </div>
         )}
       </div>
@@ -436,9 +445,8 @@ function PanelDetalle({ vista, nivel, setNivel, anterior, moneda, mesAnt, cuenta
       case 'nombre': return (
         <span className="rsd-nombre">
           <span title={f.nombre}>{f.nombre}</span>
-          {(f.zona || f.conjunto || f.campana || f.activa === false) && (
+          {(f.conjunto || f.campana || f.activa === false) && (
             <small>
-              {f.zona && <span className="rsd-chip">{f.zona}</span>}
               {(f.conjunto || f.campana) && <span className="dim" title={f.conjunto || f.campana}>en «{f.conjunto || f.campana}»</span>}
               {f.activa === false && <span className="dim">apagado</span>}
             </small>
@@ -598,7 +606,7 @@ function ResultadosRedes({ clientes, clienteInicial = '', onVolver }) {
   const fino = nvs[nvs.length - 1] || 'campana';
   const campFino = R.campanas(vista, fino);
   const rk = R.ranking(campFino);
-  const z = R.zonas(vista);
+  const emb = R.embudo(vista);
 
   const ultimoDiaMes = R.ultimoDia(mes);
   const diaDatos = cerrado ? ultimoDiaMes : diasVista;
@@ -608,15 +616,69 @@ function ResultadosRedes({ clientes, clienteInicial = '', onVolver }) {
     puntos = [...puntos.filter(p => p.dia !== diaDatos), { dia: diaDatos, resultados: s.resultados }];
   }
   const anteriorTotal = anterior ? R.resumen(anterior).resultados : null;
-  const monedaPauta = s.moneda || (vista.redes.meta_ads || {}).moneda || 'USD';
+  const [cargaAbierta, setCargaAbierta] = useState(false);
+  const [frase, setFrase] = useState('');
+  // La moneda de siempre del cliente (la del último mes con pauta): la que se
+  // pone sola al escribir la inversión a mano. Sin historia, dólares.
+  const monedaUsual = useMemo(() => {
+    for (const m of Object.keys(docs).sort().reverse()) {
+      const rs = docs[m].redes || {};
+      const x = ['meta_ads', 'tiktok_ads'].map(id => rs[id] && rs[id].moneda).find(Boolean);
+      if (x) return x;
+    }
+    return 'USD';
+  }, [docs]);
+  const monedaPauta = s.moneda || (vista.redes.meta_ads || {}).moneda || monedaUsual;
   const hayPauta = typeof s.resultados === 'number';
   const pauta = vista.redes.meta_ads || {};
-  const [cargaAbierta, setCargaAbierta] = useState(false);
   const mostrarCarga = cargaAbierta || !actual || cambiado.current;
 
+  const esRedPauta = (id) => R.REDES.some(x => x.id === id && x.pauta);
   const setCampo = (redId, campo, valor) => {
     cambiado.current = true; aMano.current = true;
-    setBorrador(b => ({ ...b, redes: { ...b.redes, [redId]: { ...(b.redes[redId] || {}), [campo]: valor } } }));
+    setBorrador(b => {
+      const antes = b.redes[redId] || {};
+      // «L 8 mil» pone lempiras; sin moneda escrita, la de siempre del cliente.
+      const escrita = campo === 'inversion' && esRedPauta(redId) ? R.monedaEn(valor) : null;
+      const moneda = escrita ? { moneda: escrita } : (campo === 'inversion' && !antes.moneda && esRedPauta(redId) ? { moneda: monedaUsual } : {});
+      return { ...b, redes: { ...b.redes, [redId]: { ...antes, [campo]: valor, ...moneda } } };
+    });
+  };
+  const setVenta = (campo, valor) => {
+    cambiado.current = true; aMano.current = true;
+    setBorrador(b => ({ ...b, ventas: { ...(b.ventas || {}), [campo]: valor } }));
+  };
+  // Desde el embudo: abre la carga en la pestaña Ventas.
+  const abrirVentas = () => {
+    setCargaAbierta(true); setRed('ventas');
+    setTimeout(() => { const el = document.querySelector('.rs-carga'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 60);
+  };
+  // Carga en palabras: lo que se escribe pasa al formulario para revisarlo; no se guarda solo.
+  const lectura = frase.trim() ? R.leerTexto(frase, { red: red === 'ventas' ? 'meta_ads' : red }) : null;
+  const usarFrase = () => {
+    if (!lectura || !lectura.entendido.length) return;
+    cambiado.current = true; aMano.current = true;
+    setBorrador(b => {
+      const redes = { ...b.redes };
+      Object.keys(lectura.redes).forEach(id => {
+        const nuevo = { ...(redes[id] || {}), ...lectura.redes[id] };
+        if (nuevo.inversion !== undefined && !nuevo.moneda && esRedPauta(id)) nuevo.moneda = monedaUsual;
+        redes[id] = nuevo;
+      });
+      return { ...b, redes, ventas: { ...(b.ventas || {}), ...lectura.ventas } };
+    });
+    const n = lectura.entendido.length;
+    setRed(lectura.entendido[0].red);
+    setMensaje(`Pasé ${n} ${n === 1 ? 'dato' : 'datos'} al formulario: revisalos y guardá.`);
+    setFrase('');
+  };
+  // Cómo se entendió lo escrito en un campo («15 mil» = 15,000), o que no se entiende.
+  const leidoDe = (crudo, plata) => {
+    if (crudo === undefined || crudo === null || crudo === '' || typeof crudo === 'number') return null;
+    const n = R.numero(crudo, { entero: !plata });
+    if (n === null) return { mal: true };
+    const t = String(crudo).trim();
+    return t === String(n) || t === fmtN(n) ? null : { n };
   };
 
   const importarCsv = async (file) => {
@@ -657,6 +719,8 @@ function ResultadosRedes({ clientes, clienteInicial = '', onVolver }) {
 
   const guardarMes = async () => {
     if (!clienteId) return;
+    const malos = noSeEntiende();
+    if (malos.length) { setMensaje(`No entiendo ${malos[0]}: corregilo o borralo antes de guardar.`); return; }
     const n = R.normalizar({ ...borrador, id: R.docId(clienteId, mes), clientId: clienteId, mes });
     const fuentes = [...(borrador.fuentes || [])];
     if (aMano.current || !fuentes.length) fuentes.push({ tipo: 'manual', at: new Date().toISOString() });
@@ -676,8 +740,26 @@ function ResultadosRedes({ clientes, clienteInicial = '', onVolver }) {
   };
 
   const ultimaFuente = (actual && actual.fuentes && actual.fuentes.length) ? actual.fuentes[actual.fuentes.length - 1] : null;
-  const redDef = R.REDES.find(x => x.id === red);
-  const valorRed = borrador.redes[red] || {};
+  // Pestañas de la carga: cada red y, al final, las ventas del cliente.
+  const PESTANAS = [...R.REDES.map(x => ({ id: x.id, label: x.label })), { id: 'ventas', label: 'Ventas' }];
+  const redDef = R.REDES.find(x => x.id === red) || null;
+  const valorRed = (redDef && borrador.redes[red]) || {};
+  const conDatos = (id) => {
+    const o = id === 'ventas' ? borrador.ventas : borrador.redes[id];
+    return !!o && Object.keys(o).some(k => k !== 'moneda' && o[k] !== '' && o[k] !== undefined && o[k] !== null);
+  };
+  const nombreCampo = (campo) => (R.METRICAS[campo] ? R.METRICAS[campo].label : (R.VENTAS.find(v => v.id === campo) || {}).label || campo);
+  const nombreRed = (id) => (id === 'ventas' ? 'Ventas' : (R.REDES.find(x => x.id === id) || {}).label || id);
+  // Lo que no se entiende no se descarta callado: se avisa antes de guardar.
+  const noSeEntiende = () => {
+    const out = [];
+    const revisar = (o, donde) => Object.keys(o || {}).forEach(k => {
+      if (k !== 'moneda' && typeof o[k] === 'string' && o[k].trim() && R.numero(o[k]) === null) out.push(`«${o[k].trim()}» en ${nombreCampo(k)}${donde ? ` (${donde})` : ''}`);
+    });
+    Object.keys(borrador.redes || {}).forEach(id => revisar(borrador.redes[id], nombreRed(id)));
+    revisar(borrador.ventas, '');
+    return out;
+  };
   const cuandoCargo = (f) => {
     if (!f || !f.at) return '';
     const t = new Date(f.at);
@@ -710,7 +792,7 @@ function ResultadosRedes({ clientes, clienteInicial = '', onVolver }) {
     pauta.clics > 0 && { l: 'CTR', v: `${Math.round((pauta.clics / imp) * 10000) / 100} %`, sub: 'clics en el enlace' },
     pauta.clics > 0 && inv && { l: 'Costo por clic', v: fmtPlata(monedaPauta, Math.round((inv / pauta.clics) * 100) / 100) },
   ].filter(Boolean) : [];
-  const hayOrganico = typeof s.reproducciones === 'number' || typeof s.interacciones === 'number' || typeof s.seguidoresNuevos === 'number';
+  const hayOrganico = typeof s.reproducciones === 'number' || typeof s.interacciones === 'number' || typeof s.seguidoresNuevos === 'number' || s.alcanceOrganico > 0;
   const ca = hayPauta ? R.contraAnterior(docsVista, mes, hoy) : null;
   // La hora ya termina en «a. m.»: el punto final sólo si falta.
   const descPauta = `Meta Ads y redes, ${cerrado ? `todo ${R.nombreMes(mes)}` : `del 1 al ${diasVista} de ${R.nombreMes(mes).split(' ')[0]}`}${ultimaFuente ? ` · última carga ${cuandoCargo(ultimaFuente)}${ultimaFuente.tipo === 'csv' ? ' (CSV)' : ''}` : ''}`;
@@ -726,7 +808,7 @@ function ResultadosRedes({ clientes, clienteInicial = '', onVolver }) {
           <div className="page-desc">
             {hayPauta
               ? (descPauta.endsWith('.') ? descPauta : `${descPauta}.`)
-              : 'Datos netos de cada mes calendario, aparte del plan vendido. Se cargan con el CSV de Meta Ads o a mano.'}
+              : 'Datos netos de cada mes calendario, aparte del plan vendido. Se cargan con el CSV de Meta Ads o escritos como se dicen.'}
           </div>
         </div>
         <div className="resultados-controles">
@@ -780,12 +862,10 @@ function ResultadosRedes({ clientes, clienteInicial = '', onVolver }) {
             <PanelSemana sem={sem} dias={dias14} moneda={monedaPauta} cerrado={cerrado} />
           </div>
 
-          {campFino.filas.length > 0 && (
-            <div className="rs-dos rs-dos--parejo">
-              <PanelTiendas z={z} moneda={monedaPauta} />
-              <PanelRanking rk={rk} moneda={monedaPauta} nivel={fino} promedio={campFino.promedio} />
-            </div>
-          )}
+          <div className={campFino.filas.length > 0 ? 'rs-dos rs-dos--parejo' : 'rs-uno'}>
+            <PanelEmbudo e={emb} moneda={monedaPauta} aprox={(vista.anuncios || []).length > 1} onVentas={abrirVentas} />
+            {campFino.filas.length > 0 && <PanelRanking rk={rk} moneda={monedaPauta} nivel={fino} promedio={campFino.promedio} />}
+          </div>
 
           <PanelDetalle vista={vista} nivel={nivel} setNivel={setNivel} anterior={anterior} moneda={monedaPauta} mesAnt={mesAntCorto} cuenta={s.costoPorResultado} />
         </>
@@ -793,7 +873,7 @@ function ResultadosRedes({ clientes, clienteInicial = '', onVolver }) {
         <div className="panel crop rs-sin-datos">
           <div className="panel-body">
             <b>Todavía no hay datos de pauta de {R.nombreMes(mes)}.</b>
-            <span className="dim">Importá el CSV del Administrador de anuncios abajo, en «Cargar datos»: por campaña, por conjunto o por anuncio, con o sin desglose por día.</span>
+            <span className="dim">Escribilos abajo, en «Cargar datos», como los dirías («invertimos L 12 mil y llegaron 950 mensajes»), o importá el CSV del Administrador de anuncios.</span>
           </div>
         </div>
       )}
@@ -801,11 +881,11 @@ function ResultadosRedes({ clientes, clienteInicial = '', onVolver }) {
       {/* Orgánico: sólo lo que tiene datos (una tarjeta en «—» no dice nada). */}
       {hayOrganico && (
         <div className="rs-organico">
-          <div className="rs-seccion">Orgánico <span className="dim">· Facebook e Instagram</span></div>
+          <div className="rs-seccion">Orgánico <span className="dim">· sin pauta</span></div>
           <div className="kpi-grid resultados-kpis">
             {typeof s.reproducciones === 'number' && <div className="kpi"><div className="label">Visualizaciones</div><div className="value">{fmtN(s.reproducciones)}</div><Delta valor={d('reproducciones')} contra={contraTxt} /><Proyeccion texto={proy && proy.reproducciones !== null ? fmtN(proy.reproducciones) : null} /></div>}
             {typeof s.interacciones === 'number' && <div className="kpi"><div className="label">Interacciones</div><div className="value">{fmtN(s.interacciones)}</div><Delta valor={d('interacciones')} contra={contraTxt} /><Proyeccion texto={proy && proy.interacciones !== null ? fmtN(proy.interacciones) : null} /></div>}
-            {typeof s.alcance === 'number' && s.alcance > 0 && <div className="kpi"><div className="label">Alcance (sumado)</div><div className="value">{fmtN(s.alcance)}</div><Delta valor={d('alcance')} contra={contraTxt} /></div>}
+            {s.alcanceOrganico > 0 && <div className="kpi"><div className="label">Alcance (sumado)</div><div className="value">{fmtN(s.alcanceOrganico)}</div><Delta valor={d('alcanceOrganico')} contra={contraTxt} /></div>}
             {typeof s.seguidoresNuevos === 'number' && <div className="kpi"><div className="label">Seguidores nuevos</div><div className="value">{fmtN(s.seguidoresNuevos)}</div><Delta valor={d('seguidoresNuevos')} contra={contraTxt} /><Proyeccion texto={proy && proy.seguidoresNuevos !== null ? fmtN(proy.seguidoresNuevos) : null} /></div>}
           </div>
         </div>
@@ -875,7 +955,7 @@ function ResultadosRedes({ clientes, clienteInicial = '', onVolver }) {
             <input type="file" accept=".csv,text/csv" style={{ display: 'none' }} onChange={e => { importarCsv(e.target.files && e.target.files[0]); e.target.value = ''; }} />
           </label>
           {actual && !cambiado.current && (
-            <button className="btn sm" onClick={() => setCargaAbierta(v => !v)} aria-expanded={mostrarCarga}>{mostrarCarga ? 'Cerrar' : 'Editar a mano'}</button>
+            <button className="btn sm" onClick={() => setCargaAbierta(v => !v)} aria-expanded={mostrarCarga}>{mostrarCarga ? 'Cerrar' : 'Escribir datos'}</button>
           )}
         </div>
         {!mostrarCarga && (
@@ -893,27 +973,53 @@ function ResultadosRedes({ clientes, clienteInicial = '', onVolver }) {
                 onChange={e => { cambiado.current = true; setBorrador(b => ({ ...b, corte: e.target.value || hoy })); }} />
             </label>
           )}
+          <div className="rs-palabras">
+            <label className="field"><span>Escribilo como lo dirías</span>
+              <textarea className="textarea" rows="2" value={frase} onChange={e => setFrase(e.target.value)}
+                placeholder="Invertimos L 12 mil y llegaron 950 mensajes; alcance 85 mil. Instagram: 300 seguidores nuevos. Vendimos 12 por L 450 mil." />
+            </label>
+            {lectura && (lectura.entendido.length > 0 || lectura.dudas.length > 0) && (
+              <div className="rs-palabras-lectura" aria-live="polite">
+                {lectura.entendido.length > 0 && <span className="rs-palabras-tit">Entendí</span>}
+                {lectura.entendido.map(x => (
+                  <span key={`${x.red}-${x.campo}`} className="rs-chip" style={{ '--tono': 'var(--ok)' }}>
+                    {x.red === 'ventas' ? '' : `${nombreRed(x.red)} · `}{nombreCampo(x.campo).toLowerCase()} {x.campo === 'inversion' || x.campo === 'monto' ? fmtPlata(x.moneda || (borrador.redes[x.red] || {}).moneda || monedaPauta, x.valor) : fmtN(x.valor)}
+                  </span>
+                ))}
+                {lectura.dudas.map((t, i) => <span key={i} className="rs-chip" style={{ '--tono': 'var(--warn)' }}>{t}</span>)}
+                {lectura.entendido.length > 0 && <button className="btn sm primary" onClick={usarFrase}>Pasar al formulario</button>}
+              </div>
+            )}
+          </div>
+          <div className="rs-campos-tit">O campo por campo</div>
           <div className="segmented resultados-redes" role="tablist" aria-label="Red">
-            {R.REDES.map(x => (
+            {PESTANAS.map(x => (
               <button key={x.id} role="tab" aria-selected={red === x.id} className={red === x.id ? 'on' : ''} onClick={() => setRed(x.id)}>
-                {x.label}{borrador.redes[x.id] && Object.keys(borrador.redes[x.id]).some(k => k !== 'moneda' && borrador.redes[x.id][k] !== '' && borrador.redes[x.id][k] !== undefined) ? ' ·' : ''}
+                {x.label}{conDatos(x.id) ? ' ·' : ''}
               </button>
             ))}
           </div>
+          {red === 'ventas' && <div className="rs-campos-ayuda">Lo que reporta el cliente. Con esto el embudo muestra el costo por venta y cuánto vuelve por cada {monedaPauta === 'HNL' ? 'lempira' : 'dólar'} de pauta.</div>}
           <div className="resultados-campos">
-            {redDef.pauta && (
+            {redDef && redDef.pauta && (
               <label className="field"><span>Moneda</span>
-                <select className="select" value={valorRed.moneda || 'USD'} onChange={e => setCampo(red, 'moneda', e.target.value)}>
+                <select className="select" value={valorRed.moneda || monedaUsual} onChange={e => setCampo(red, 'moneda', e.target.value)}>
                   {R.MONEDAS.map(m => <option key={m} value={m}>{m}</option>)}
                 </select>
               </label>
             )}
-            {redDef.campos.map(campo => (
-              <label key={campo} className="field" title={R.METRICAS[campo].ayuda}>
-                <span>{R.METRICAS[campo].label}</span>
-                <input className="input mono" inputMode="decimal" placeholder="—" value={valorRed[campo] ?? ''} onChange={e => setCampo(red, campo, e.target.value)} />
-              </label>
-            ))}
+            {(redDef ? redDef.campos.map(c => ({ id: c, label: R.METRICAS[c].label, ayuda: R.METRICAS[c].ayuda })) : R.VENTAS).map(c => {
+              const crudo = redDef ? valorRed[c.id] : (borrador.ventas || {})[c.id];
+              const plata = c.id === 'inversion' || c.id === 'monto';
+              const leido = leidoDe(crudo, plata);
+              return (
+                <label key={c.id} className="field" title={c.ayuda}>
+                  <span>{c.label}</span>
+                  <input className="input mono" placeholder="—" value={crudo ?? ''} onChange={e => (redDef ? setCampo(red, c.id, e.target.value) : setVenta(c.id, e.target.value))} />
+                  {leido && <small className={`rs-leido${leido.mal ? ' rs-leido--mal' : ''}`}>{leido.mal ? 'no lo entiendo' : `= ${plata ? fmtPlata(redDef ? (valorRed.moneda || monedaUsual) : monedaPauta, leido.n) : fmtN(leido.n)}`}</small>}
+                </label>
+              );
+            })}
           </div>
           <label className="field" style={{ marginTop: 14 }}><span>Notas del mes</span>
             <textarea className="textarea" rows="2" value={borrador.notas} placeholder="Qué pasó este mes: campaña especial, feriado, cambio de oferta…" onChange={e => { cambiado.current = true; aMano.current = true; setBorrador(b => ({ ...b, notas: e.target.value })); }} /></label>

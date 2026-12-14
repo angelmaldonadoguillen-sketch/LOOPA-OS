@@ -110,29 +110,31 @@
 .rs-nota { margin-top: 12px; padding: 10px 12px; border-radius: 10px; background: rgba(255, 255, 255, .035); color: var(--muted); font-size: 12.5px; line-height: 1.5; }
 .rs-vacio { font-size: 13px; }
 
-/* ── 4. Tiendas ───────────────────────────────────────────────── */
-.rs-tienda-lista { display: flex; flex-direction: column; gap: 2px; }
-.rs-tienda { display: grid; grid-template-columns: minmax(130px, 1fr) minmax(80px, 1.2fr) 104px; align-items: center; gap: 14px; padding: 7px 0; }
-.rs-tienda-nombre { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.rs-tienda-nombre b { font-size: 14px; font-weight: 600; }
-.rs-tienda-nombre span { overflow: hidden; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
-.rs-tienda-barra { position: relative; height: 8px; border-radius: 999px; background: rgba(255, 255, 255, .06); }
-.rs-tienda-relleno { position: absolute; top: 0; bottom: 0; left: 0; border-radius: 999px; opacity: .85; }
-.rs-tienda-prom { position: absolute; top: -4px; bottom: -4px; width: 2px; margin-left: -1px; border-radius: 2px; background: var(--text); opacity: .5; }
-.rs-tienda-cifra { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
-.rs-tienda-cifra b { font-size: 14px; font-weight: 600; }
-.rs-tienda-cifra span { font-size: 12px; }
-.rs-tienda-leyenda { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 12px; color: var(--muted); }
-.rs-tienda-leyenda i { width: 2px; height: 12px; border-radius: 2px; background: var(--text); opacity: .5; }
-.rs-tienda-general {
-  display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 14px; margin-top: 12px;
-  padding: 10px 12px; border-radius: 10px; background: rgba(255, 255, 255, .035); font-size: 13px; color: var(--muted);
+/* ── 4. Embudo del mes (2026-12-13) ───────────────────────────── */
+/* El mismo para cualquier negocio: reemplaza al panel de tiendas. */
+.rs-uno { margin-bottom: 16px; }
+.rs-embudo .panel-body { display: flex; flex-direction: column; }
+.rs-emb-fila { display: grid; grid-template-columns: minmax(0, 1fr) 132px; align-items: end; gap: 18px; padding: 6px 0; }
+.rs-emb-cifra { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-width: 0; margin-bottom: 7px; }
+.rs-emb-cifra b { font-size: 20px; font-weight: 600; color: var(--text); }
+.rs-emb-cifra span { color: var(--muted); font-size: 13px; }
+.rs-emb-barra { height: 10px; overflow: hidden; border-radius: 999px; background: rgba(255, 255, 255, .05); }
+.rs-emb-barra > span { display: block; height: 100%; border-radius: 999px; background: var(--accent); opacity: .7; }
+.rs-emb-costo { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
+.rs-emb-costo b { font-size: 15px; font-weight: 600; color: var(--text); }
+.rs-emb-costo small { font-size: 11.5px; text-align: right; }
+.rs-emb-tasa { display: flex; align-items: center; gap: 6px; padding: 6px 0 2px 2px; color: var(--muted); font-size: 12px; }
+.rs-emb-tasa::before { content: '↓'; color: var(--dim); }
+.rs-emb-pie {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-top: 16px;
+  padding: 12px 14px; border-radius: 12px; background: rgba(255, 255, 255, .035); color: var(--muted); font-size: 13px; line-height: 1.5;
 }
-.rs-tienda-general span:first-child { color: var(--text); font-weight: 500; }
-.rs-tienda-pasos { margin-top: 12px; padding: 12px 14px; border-radius: 10px; background: rgba(255, 255, 255, .035); color: var(--muted); font-size: 13px; line-height: 1.5; }
-.rs-tienda-pasos-tit { margin-bottom: 8px; color: var(--text); font-weight: 500; }
-.rs-tienda-pasos ol { display: flex; flex-direction: column; gap: 6px; margin: 0; padding-left: 18px; }
-.rs-tienda-pasos b { color: var(--text); font-weight: 600; }
+.rs-emb-pie span { flex: 1 1 220px; }
+.rs-emb-pie b { color: var(--text); font-weight: 600; }
+.rs-emb-pie--ok { background: color-mix(in srgb, var(--ok) 9%, transparent); }
+@media (max-width: 560px) {
+  .rs-emb-fila { grid-template-columns: minmax(0, 1fr) 92px; gap: 12px; }
+}
 
 /* ── 4. Mejores y peores ──────────────────────────────────────── */
 .rs-ranking .panel-body { display: flex; flex-direction: column; gap: 16px; }
@@ -167,7 +169,6 @@
 .rsd-nombre > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rsd-nombre small { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; }
 .rsd-nombre small .dim { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rsd-chip { flex: none; padding: 1px 8px; border-radius: 999px; background: rgba(94, 135, 201, .16); color: rgb(140, 170, 222); font-weight: 500; }
 .rs-chip {
   display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 12px; white-space: nowrap;
   color: var(--tono); background: color-mix(in srgb, var(--tono) 15%, transparent);
@@ -190,6 +191,16 @@
 .rs-abajo { margin-bottom: 16px; align-items: start; }
 .rs-carga { margin-bottom: 24px; }
 
+/* Carga en palabras y lo que se entendió de cada campo (2026-12-13). */
+.rs-palabras { margin-bottom: 18px; }
+.rs-palabras .textarea { width: 100%; }
+.rs-palabras-lectura { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
+.rs-palabras-tit { margin-right: 2px; font-size: 12px; font-weight: 500; color: var(--muted); }
+.rs-palabras-lectura .btn { margin-left: auto; }
+.rs-campos-tit { margin: 0 0 10px; font-size: 12px; font-weight: 500; color: var(--muted); }
+.rs-campos-ayuda { margin: -6px 0 14px; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.rs-leido { margin-top: 4px; font-size: 11.5px; color: var(--muted); }
+.rs-leido--mal { color: var(--warn); }
 .resultados-redes { flex-wrap: wrap; margin-bottom: 16px; }
 .resultados-campos { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
 .resultados .field > span { font-size: 12px; font-weight: 500; color: var(--muted); }

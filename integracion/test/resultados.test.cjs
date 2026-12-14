@@ -149,7 +149,7 @@ test('CSV por conjunto de anuncios: nivel, campaña madre, frecuencia y entrega'
   assert.equal(r.totales.inversion, 1500);
   assert.equal(r.totales.mensajes, 250);
   const f = R.campanas({ anuncios: r.anuncios }, 'conjunto').filas[0];
-  assert.equal(f.zona, 'Choluteca');
+  assert.equal(f.zona, undefined, 'sin tiendas: nada sale del nombre');
   assert.equal(f.ctr, 1, '150 clics en 15.000 impresiones');
   assert.equal(f.cpm, 66.67);
 });
@@ -185,30 +185,6 @@ test('niveles: cada carga reemplaza las filas de su nivel y el tope es 300', () 
   assert.equal(tope[0].nombre, 'C1', 'primero las campañas');
   assert.equal(tope[2].nombre, 'A399', 'después los anuncios que más gastaron');
   assert.deepEqual(R.juntarAvance([{ fecha: '2026-11-02', resultados: 1 }, { fecha: '2026-11-01', resultados: 0 }], [{ fecha: '2026-11-02', resultados: 5 }]).map(a => a.resultados), [0, 5]);
-});
-
-test('tiendas: el lugar sale del nombre y se usa el nivel que más pauta cubre', () => {
-  assert.equal(R.zonaDe('LA LIBERTAD COMAYAGUA - TIENDA'), 'La Libertad', 'el primero que aparece');
-  assert.equal(R.zonaDe('Feria Gracias a Dios'), 'Gracias a Dios', 'el nombre más largo');
-  assert.equal(R.zonaDe('Feria de crédito Gracias Lempira'), 'Gracias');
-  assert.equal(R.zonaDe('Promo 1000 lempiras'), null);
-  assert.equal(R.zonaDe('TELAS de temporada'), null, 'sólo palabras enteras');
-  const doc = { anuncios: [
-    { nombre: 'Promo general', inversion: 600, mensajes: 100 },
-    { nombre: 'La Libertad Comayagua', inversion: 200, mensajes: 50 },
-    { nombre: 'Tienda Comayagua centro', inversion: 200, mensajes: 20 },
-    { nivel: 'conjunto', nombre: 'Choluteca', campana: 'Promo general', inversion: 300, mensajes: 60 },
-    { nivel: 'conjunto', nombre: 'Danlí', campana: 'Promo general', inversion: 300, mensajes: 40 },
-    { nivel: 'conjunto', nombre: 'Conjunto 1', campana: 'La Libertad Comayagua', inversion: 200, mensajes: 50 },
-    { nivel: 'conjunto', nombre: 'Comayagua', campana: 'Tienda Comayagua centro', inversion: 200, mensajes: 20 },
-  ] };
-  const z = R.zonas(doc);
-  assert.equal(z.nivel, 'conjunto', 'las campañas cubren 40 %; los conjuntos, todo');
-  assert.equal(z.cubre, 100);
-  assert.deepEqual(z.filas.map(f => [f.zona, f.costoPorLead, f.estado]), [['La Libertad', 4, 'bien'], ['Choluteca', 5, 'bien'], ['Danlí', 7.5, 'ojo'], ['Comayagua', 10, 'mal']]);
-  assert.equal(z.general, null);
-  const soloCampanas = R.zonas({ anuncios: doc.anuncios.filter(a => !a.nivel) });
-  assert.equal(soloCampanas.general.participacion, 60);
 });
 
 test('semana contra semana: exacta con cargas, estimada entre cargas, cruza el 1 del mes', () => {
@@ -311,4 +287,95 @@ test('sin resultados: el objetivo sale del indicador aunque el informe traiga cl
   assert.equal(sin.nivel, 'alta');
   assert.equal(sin.detalle, 'Conjunto con L 600.00 (30.8 % de la pauta), 120 clics y ningún mensaje ni formulario.');
   assert.ok(R.campanas({ anuncios: [{ nombre: 'Vieja', inversion: 10, clics: 5 }] }).filas[0].estado === 'otro', 'filas viejas sin objetivo: con clics, otro objetivo');
+});
+
+// ── Datos estándar para cualquier negocio (2026-12-13) ─────────────────────
+test('números como se escriben: miles, decimales, «mil», «k» y moneda', () => {
+  const casos = [
+    ['L 12,345.67', 12345.67], ['15 mil', 15000], ['1.5k', 1500], ['2 millones', 2000000], ['1,5 millones', 1500000],
+    ['1,850', 1850], ['13250,40', 13250.4], ['150 000', 150000], ['12.345,67 lempiras', 12345.67], ['1.234.567', 1234567],
+    ['12,5', 12.5], ['0,500', 0.5], ['$300', 300], ['15mil', 15000], [1250.5, 1250.5],
+  ];
+  casos.forEach(([v, n]) => assert.equal(R.numero(v), n, String(v)));
+  assert.equal(R.numero('1.850'), 1.85, 'plata: el punto es decimal');
+  assert.equal(R.numero('1.850', { entero: true }), 1850, 'lo que se cuenta: el punto con tres cifras es de miles');
+  assert.equal(R.numero('12.5 mil', { entero: true }), 12500);
+  [null, '', '—', 'abc', '-2', -5].forEach(v => assert.equal(R.numero(v), null, String(v)));
+  const d = R.normalizar({ redes: { meta_ads: { inversion: 'L 15 mil', moneda: 'HNL', mensajes: '1.850', alcance: '85 mil' } }, ventas: { cantidad: '12', monto: '450 mil' } });
+  assert.deepEqual(d.redes.meta_ads, { inversion: 15000, alcance: 85000, mensajes: 1850, moneda: 'HNL' });
+  assert.deepEqual(d.ventas, { cantidad: 12, monto: 450000 });
+});
+
+test('CSV con coma decimal: «13250,40» es trece mil y no un millón', () => {
+  const csv = 'Nombre de la campaña;Inicio del informe;Fin del informe;Importe gastado (HNL);Impresiones;Frecuencia;Resultados;Indicador de resultado\n'
+    + 'Promo;2026-12-01;2026-12-11;13250,40;398.700;2,82;1960;actions:onsite_conversion.messaging_conversation_started_7d\n';
+  const r = R.leerCsvMetaAds(csv);
+  assert.equal(r.totales.inversion, 13250.4);
+  assert.equal(r.totales.impresiones, 398700, 'lo que se cuenta va entero');
+  assert.equal(r.anuncios[0].frecuencia, 2.82);
+});
+
+test('embudo: personas → clics → leads → ventas, con tasa, costo y retorno', () => {
+  const e = R.embudo({ redes: { meta_ads: { inversion: 10000, moneda: 'HNL', alcance: 100000, clics: 4000, mensajes: 900, leads: 100 } }, ventas: { cantidad: 50, monto: 250000 } });
+  assert.deepEqual(e.pasos.map(p => [p.id, p.valor, p.tasa, p.costo]), [
+    ['alcance', 100000, null, 100], ['clics', 4000, 4, 2.5], ['leads', 1000, 25, 10], ['ventas', 50, 5, 200],
+  ]);
+  assert.equal(e.retorno, 25, 'cada lempira de pauta trajo 25 en ventas');
+  assert.equal(e.faltaVentas, false);
+  const sinVentas = R.embudo({ redes: { meta_ads: { inversion: 12345.67, moneda: 'HNL', impresiones: 401230, mensajes: 1850 } } });
+  assert.deepEqual(sinVentas.pasos.map(p => p.id), ['impresiones', 'leads'], 'sin alcance, las impresiones; sin clics, directo a leads');
+  assert.equal(sinVentas.faltaVentas, true);
+  const pocosClics = R.embudo({ redes: { meta_ads: { inversion: 100, moneda: 'USD', alcance: 5000, clics: 10, mensajes: 40 } } });
+  assert.deepEqual(pocosClics.pasos.map(p => p.id), ['alcance', 'leads'], 'menos clics que leads (campañas de mensajes): no es un paso');
+  assert.deepEqual(R.embudo({}).pasos, []);
+});
+
+test('carga en palabras: cada número con su palabra, la red que se nombra y las ventas', () => {
+  const t = R.leerTexto('Invertimos L 12 mil y llegaron 950 mensajes; 40 formularios, alcance 85 mil. Instagram: 300 seguidores nuevos, 12 mil visualizaciones. Facebook 1.2k interacciones. Vendimos 12 por L 450 mil. Del 1 al 12 de diciembre.');
+  assert.deepEqual(t.redes, {
+    meta_ads: { inversion: 12000, moneda: 'HNL', mensajes: 950, leads: 40, alcance: 85000 },
+    instagram: { seguidores_nuevos: 300, reproducciones: 12000 },
+    facebook: { interacciones: 1200 },
+  });
+  assert.deepEqual(t.ventas, { cantidad: 12, monto: 450000 });
+  assert.deepEqual(t.dudas, [], 'las fechas no son datos');
+  assert.deepEqual(R.leerTexto('alcance 85 mil impresiones 400 mil').redes.meta_ads, { alcance: 85000, impresiones: 400000 }, 'la palabra antes del número');
+  assert.deepEqual(R.leerTexto('1.850 leads por mensaje').redes.meta_ads, { mensajes: 1850 }, 'como dice la pantalla');
+  assert.deepEqual(R.leerTexto('gastamos $300').redes.meta_ads, { inversion: 300, moneda: 'USD' });
+  assert.deepEqual(R.leerTexto('ganamos 120 seguidores', { red: 'facebook' }).redes, { facebook: { seguidores_nuevos: 120 } });
+  assert.deepEqual(R.leerTexto('invertimos 5 mil', { red: 'instagram' }).redes, { meta_ads: { inversion: 5000 } }, 'la inversión va a la pauta');
+  const duda = R.leerTexto('300 seguidores nuevos');
+  assert.deepEqual(duda.redes, {});
+  assert.match(duda.dudas[0], /¿de qué red\?/);
+  assert.match(R.leerTexto('15 mil').dudas[0], /no sé qué dato es/);
+});
+
+test('diagnóstico sin tiendas: una campaña con casi toda la pauta pide el detalle por conjunto', () => {
+  const dic = { mes: '2026-12', corte: '2026-12-11', redes: { meta_ads: { inversion: 1000, moneda: 'USD', mensajes: 100 } },
+    anuncios: [{ nombre: 'Promo zona norte', inversion: 900, mensajes: 95 }, { nombre: 'Otra', inversion: 100, mensajes: 5 }],
+    avance: [{ fecha: '2026-12-11', inversion: 1000, moneda: 'USD', resultados: 100 }] };
+  const c = R.diagnostico({ '2026-12': dic }, '2026-12', '2026-12-12').find(x => x.clave === 'concentracion');
+  assert.ok(c, 'avisa aunque el nombre diga un lugar');
+  assert.doesNotMatch(`${c.detalle} ${c.accion}`, /tienda/i);
+  assert.equal(R.zonas, undefined);
+  assert.equal(R.zonaDe, undefined);
+});
+
+test('orgánico: el alcance de la pauta no se suma al de las redes', () => {
+  const s = R.resumen({ redes: { meta_ads: { inversion: 100, alcance: 85000 }, instagram: { alcance: 3000 }, facebook: { alcance: 2000 } } });
+  assert.equal(s.alcance, 90000, 'el total sigue sumando todo');
+  assert.equal(s.alcanceOrganico, 5000);
+  assert.equal(R.resumen({ redes: { meta_ads: { alcance: 85000 } } }).alcanceOrganico, null, 'sólo pauta: no hay alcance orgánico');
+  assert.equal(R.comparar({ redes: { instagram: { alcance: 6000 } } }, { redes: { instagram: { alcance: 5000 } } }).alcanceOrganico, 20);
+});
+
+test('moneda escrita junto al monto', () => {
+  assert.equal(R.monedaEn('L 8 mil'), 'HNL');
+  assert.equal(R.monedaEn('15 mil lempiras'), 'HNL');
+  assert.equal(R.monedaEn('Lps. 500'), 'HNL');
+  assert.equal(R.monedaEn('$300'), 'USD');
+  assert.equal(R.monedaEn('USD 1,200'), 'USD');
+  assert.equal(R.monedaEn('1,500 dólares'), 'USD');
+  assert.equal(R.monedaEn('8 mil'), null, 'la «l» de «mil» no es lempira');
+  assert.equal(R.monedaEn(8000), null);
 });

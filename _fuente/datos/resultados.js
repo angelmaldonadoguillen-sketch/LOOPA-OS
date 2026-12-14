@@ -15,6 +15,12 @@
 // Los datos los carga el equipo (o Claude) a mano o con el CSV que exporta
 // el Administrador de anuncios. Cuando haya API, escribe lo mismo.
 //
+// 2026-12-13 · Datos estándar para cualquier negocio (regla de Ángel): nada
+// armado para un cliente en particular (se quitaron las «tiendas» que salían de
+// nombres de lugares de Honduras). Lo mismo para todos: pauta, orgánico,
+// ventas y el embudo que las une. A mano se escribe como se dice («15 mil»,
+// «invertimos L 12 mil y llegaron 950 mensajes»): ver `numero` y `leerTexto`.
+//
 // Puro: sin DOM ni Firebase. Se prueba con Node (integracion/test/resultados.test.cjs).
 // ═══════════════════════════════════════════════════════════════
 
@@ -45,6 +51,12 @@ const LoopaResultados = (function () {
     seguidores: { label: 'Seguidores al cierre', ayuda: 'Total de seguidores el último día del mes.' },
     publicaciones: { label: 'Publicaciones', ayuda: 'Publicaciones del mes.' },
   };
+  // Ventas del mes: lo que reporta el cliente (2026-12-13). Sirven para
+  // cualquier negocio y cierran el embudo: costo por venta y retorno.
+  const VENTAS = [
+    { id: 'cantidad', label: 'Ventas cerradas', ayuda: 'Las ventas que cerró el cliente en el mes (lo que reporta).' },
+    { id: 'monto', label: 'Monto vendido', ayuda: 'Total de esas ventas, en la misma moneda de la pauta.' },
+  ];
   const MONEDAS = ['USD', 'HNL'];
   const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 
@@ -67,12 +79,43 @@ const LoopaResultados = (function () {
   // El mes en curso no está cerrado: no se compara como si lo estuviera.
   const enCurso = (mes, hoy) => mes === mesActual(hoy);
 
-  const numero = (v) => {
-    if (v === null || v === undefined || v === '') return null;
-    const n = typeof v === 'number' ? v : Number(String(v).replace(/[^\d.\-]/g, ''));
-    return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : null;
-  };
   const r2 = (n) => Math.round(n * 100) / 100;
+  // Números como los escribe la gente (2026-12-13): «L 12,345.67», «15 mil»,
+  // «1.5k», «2 millones», «1,850», «13250,40», «150 000». Con punto y coma, el
+  // último es el decimal. Una sola coma con tres cifras atrás es de miles
+  // («1,850»); con otra cantidad, decimal («12,5»). En lo que se cuenta
+  // (`entero`: mensajes, alcance…) un solo punto con tres cifras atrás también
+  // es de miles: «1.850 mensajes» son 1850. Negativos o sin cifras: null.
+  const sinMarcas = (s) => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  function numero(v, { entero = false } = {}) {
+    if (v === null || v === undefined || v === '') return null;
+    if (typeof v === 'number') return Number.isFinite(v) && v >= 0 ? r2(v) : null;
+    const t = sinMarcas(v).replace(/(\d)\s+(?=\d{3}(?!\d))/g, '$1');
+    const m = t.match(/[-−]?\d[\d.,]*/);
+    if (!m || /^[-−]/.test(m[0])) return null;
+    let s = m[0].replace(/[.,]+$/, '');
+    const resto = t.slice(m.index + m[0].length).trim();
+    const mult = /^(millones|millon|mill|mm|m)\b/.test(resto) ? 1e6 : /^(mil|k)\b/.test(resto) ? 1e3 : 1;
+    const puntos = (s.match(/\./g) || []).length, comas = (s.match(/,/g) || []).length;
+    if (puntos && comas) {
+      s = s.lastIndexOf(',') > s.lastIndexOf('.') ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, '');
+    } else if (comas) {
+      const [a, b] = s.split(',');
+      s = comas > 1 || (b.length === 3 && a.length <= 3 && a !== '0') ? s.replace(/,/g, '') : `${a}.${b}`;
+    } else if (puntos > 1 || (entero && mult === 1 && /^[1-9]\d{0,2}\.\d{3}$/.test(s))) {
+      s = s.replace(/\./g, '');
+    }
+    const n = Number(s) * mult;
+    return Number.isFinite(n) && n >= 0 ? r2(n) : null;
+  }
+  // Lo único con centavos es la plata; lo demás se cuenta.
+  const esPlata = (campo) => campo === 'inversion' || campo === 'monto';
+  // La moneda escrita junto a un monto («L 15 mil», «$300», «15 mil lempiras»), o null.
+  function monedaEn(v) {
+    if (typeof v !== 'string') return null;
+    const t = sinMarcas(v);
+    return /\$|usd|dolar/.test(t) ? 'USD' : /\b(l|lps|hnl)\b|lempira/.test(t) ? 'HNL' : null;
+  }
 
   // ── Documento ────────────────────────────────────────────────────
   // Deja sólo redes y métricas conocidas, con números válidos (o se quitan).
@@ -82,12 +125,12 @@ const LoopaResultados = (function () {
     REDES.forEach(r => {
       const src = (d.redes && d.redes[r.id]) || {};
       const out = {};
-      r.campos.forEach(c => { const n = numero(src[c]); if (n !== null) out[c] = n; });
+      r.campos.forEach(c => { const n = numero(src[c], { entero: !esPlata(c) }); if (n !== null) out[c] = n; });
       if (r.pauta && MONEDAS.includes(src.moneda)) out.moneda = src.moneda;
       if (Object.keys(out).some(k => k !== 'moneda')) redes[r.id] = out;
     });
     const ventas = {};
-    if (d.ventas) { ['cantidad', 'monto'].forEach(k => { const n = numero(d.ventas[k]); if (n !== null) ventas[k] = n; }); }
+    if (d.ventas) { ['cantidad', 'monto'].forEach(k => { const n = numero(d.ventas[k], { entero: !esPlata(k) }); if (n !== null) ventas[k] = n; }); }
     return {
       id: d.id, clientId: d.clientId, mes: d.mes,
       redes,
@@ -138,8 +181,8 @@ const LoopaResultados = (function () {
     const prev = mesAnterior(mes);
     const factor = diasCubiertos(mes, corte) / diasCubiertos(prev, anterior.corte);
     const out = {};
-    PROYECTABLES.concat(['alcance']).forEach(k => {
-      out[k] = typeof b[k] === 'number' ? cambio(a[k], k === 'alcance' ? b[k] : b[k] * factor) : null;
+    PROYECTABLES.concat(['alcance', 'alcanceOrganico']).forEach(k => {
+      out[k] = typeof b[k] === 'number' ? cambio(a[k], k === 'alcance' || k === 'alcanceOrganico' ? b[k] : b[k] * factor) : null;
     });
     out.costoPorResultado = cambio(a.costoPorResultado, b.costoPorResultado);
     out.inversion = a.moneda && a.moneda === b.moneda ? cambio(a.inversion[a.moneda], b.inversion[b.moneda] * factor) : null;
@@ -192,6 +235,8 @@ const LoopaResultados = (function () {
       leads,
       costoPorResultado,
       alcance: suma('alcance'),
+      // Sólo de las redes orgánicas: el de la pauta va en la entrega y en el embudo (2026-12-13).
+      alcanceOrganico: suma('alcance', REDES.filter(x => !x.pauta).map(x => x.id)),
       impresiones: suma('impresiones'),
       interacciones: suma('interacciones'),
       reproducciones: suma('reproducciones'),
@@ -212,7 +257,7 @@ const LoopaResultados = (function () {
 
   function comparar(actual, anterior) {
     const a = resumen(actual), b = anterior ? resumen(anterior) : null;
-    const claves = ['resultados', 'costoPorResultado', 'alcance', 'interacciones', 'reproducciones', 'seguidoresNuevos', 'publicaciones', 'ventas'];
+    const claves = ['resultados', 'costoPorResultado', 'alcance', 'alcanceOrganico', 'interacciones', 'reproducciones', 'seguidoresNuevos', 'publicaciones', 'ventas'];
     const out = {};
     claves.forEach(k => { out[k] = b ? cambio(a[k], b[k]) : null; });
     const inv = (s) => (s.moneda ? s.inversion[s.moneda] : null);
@@ -284,7 +329,6 @@ const LoopaResultados = (function () {
       const campana = a.campana ? String(a.campana) : '', conjunto = a.conjunto ? String(a.conjunto) : '';
       return {
         id: a.id, nivel: nv, nombre: String(a.nombre || ''), campana, conjunto,
-        zona: a.zona ? String(a.zona) : (zonaDe(a.nombre) || zonaDe(conjunto) || zonaDe(campana)),
         inversion: inv, leads, mensajes: numero(a.mensajes) || 0, formularios: numero(a.leads) || 0, clics,
         costoPorLead: leads > 0 ? Math.round((inv / leads) * 100) / 100 : null,
         alcance, impresiones, frecuencia,
@@ -410,10 +454,12 @@ const LoopaResultados = (function () {
       // La fila de totales que agrega Meta a veces no tiene nombre: se ignora.
       if (!nombre) return;
       const ind = sinTildes(leer(f, 'indicador'));
-      const res = numero(leer(f, 'resultados')) || 0;
-      const msjCol = numero(leer(f, 'mensajes'));
-      const leadCol = numero(leer(f, 'leads'));
-      const clicCol = numero(leer(f, 'clics'));
+      // Lo que se cuenta va entero («1.234» impresiones son 1234); la plata y la frecuencia, con decimales.
+      const cuenta = { entero: true };
+      const res = numero(leer(f, 'resultados'), cuenta) || 0;
+      const msjCol = numero(leer(f, 'mensajes'), cuenta);
+      const leadCol = numero(leer(f, 'leads'), cuenta);
+      const clicCol = numero(leer(f, 'clics'), cuenta);
       const campana = nivel !== 'campana' ? String(leer(f, 'campana') || '').trim().slice(0, 200) : '';
       const conjunto = nivel === 'anuncio' ? String(leer(f, 'conjunto') || '').trim().slice(0, 200) : '';
       const clave = `${campana}|${conjunto}|${nombre}`;
@@ -431,11 +477,11 @@ const LoopaResultados = (function () {
       const lds = leadCol !== null ? leadCol : (esLead(ind) ? res : 0);
       g.inversion += inv; g.mensajes += msj; g.leads += lds;
       g.clics += clicCol !== null ? clicCol : (esClic(ind) ? res : 0);
-      const imp = numero(leer(f, 'impresiones'));
+      const imp = numero(leer(f, 'impresiones'), cuenta);
       if (imp !== null) g.impresiones = (g.impresiones || 0) + imp;
       // El alcance y la frecuencia de varios días no se suman (una persona vuelve).
       if (!porDia) {
-        const alc = numero(leer(f, 'alcance')), frec = numero(leer(f, 'frecuencia'));
+        const alc = numero(leer(f, 'alcance'), cuenta), frec = numero(leer(f, 'frecuencia'));
         if (alc !== null) g.alcance = alc;
         if (frec !== null) g.frecuencia = frec;
       }
@@ -540,64 +586,147 @@ const LoopaResultados = (function () {
     return [...m.values()].sort((a, b) => a.fecha.localeCompare(b.fecha)).slice(-62);
   }
 
-  // ── Tiendas o zonas (2026-12-12) ─────────────────────────────────
-  // Salen del nombre de la campaña, el conjunto o el anuncio: un lugar de
-  // Honduras escrito en el nombre («OFERTA TIENDA LA ESPERANZA»). Si hay
-  // dos, el primero («La Libertad Comayagua» es La Libertad). Sin lugar: general.
-  const LUGARES = ['Tegucigalpa', 'Comayagüela', 'San Pedro Sula', 'Choloma', 'La Ceiba', 'El Progreso', 'Villanueva', 'Choluteca',
-    'Comayagua', 'Puerto Cortés', 'La Lima', 'Danlí', 'Siguatepeque', 'Juticalpa', 'Catacamas', 'Tocoa', 'Tela', 'Olanchito',
-    'Santa Rosa de Copán', 'Copán Ruinas', 'Santa Bárbara', 'La Esperanza', 'Intibucá', 'Gracias a Dios', 'Gracias', 'Marcala',
-    'Nacaome', 'San Lorenzo', 'Roatán', 'Utila', 'Trujillo', 'Yoro', 'Talanga', 'Potrerillos', 'Santa Cruz de Yojoa', 'Quimistán',
-    'San Marcos de Colón', 'Ocotepeque', 'La Paz', 'Guaimaca', 'Yuscarán', 'Amapala', 'San Juan', 'La Libertad', 'Taulabé',
-    'Jesús de Otoro', 'Sabá', 'Omoa', 'San Manuel', 'Santa Rita', 'El Paraíso', 'Lempira', 'Olancho', 'Atlántida', 'Colón',
-    'Copán', 'Cortés', 'Francisco Morazán', 'Islas de la Bahía', 'Valle de Ángeles', 'San Jerónimo', 'Villa de San Antonio',
-    'Zambrano', 'San Francisco', 'El Negrito', 'Morazán', 'Pespire', 'Ajuterique', 'Lamaní', 'Minas de Oro', 'Esquías'];
-  const palabras = (s) => ` ${sinTildes(s).replace(/[^a-z0-9]+/g, ' ').trim()} `;
-  const LUGARES_N = LUGARES.map(l => ({ l, n: palabras(l) }));
-  function zonaDe(nombre) {
-    if (!nombre) return null;
-    const t = palabras(nombre);
-    let mejor = null;
-    LUGARES_N.forEach(x => {
-      const i = t.indexOf(x.n);
-      if (i >= 0 && (!mejor || i < mejor.i || (i === mejor.i && x.n.length > mejor.n.length))) mejor = { i, n: x.n, l: x.l };
-    });
-    return mejor ? mejor.l : null;
+  // ── Embudo del mes (2026-12-13) ─────────────────────────────────
+  // El mismo para cualquier negocio y con datos que trae cualquier cuenta: a
+  // cuántas personas llegó la pauta, cuántas hicieron clic, cuántas
+  // escribieron o dejaron sus datos (leads) y cuántas compraron (lo que reporta
+  // el cliente). Cada paso con su tasa contra el anterior y lo que costó; con
+  // el monto vendido, cuánto volvió por cada peso de pauta. Reemplaza a las
+  // «tiendas», que salían de nombres de lugares y servían para un solo cliente.
+  function embudo(doc) {
+    const d = normalizar(doc);
+    const s = resumen(d);
+    const inv = s.moneda ? s.inversion[s.moneda] : null;
+    const dePauta = (k) => REDES.filter(r => r.pauta).reduce((t, r) => {
+      const v = d.redes[r.id] && d.redes[r.id][k];
+      return typeof v === 'number' ? (t || 0) + v : t;
+    }, null);
+    const pasos = [];
+    const paso = (id, valor, cada = 1) => {
+      const ant = pasos[pasos.length - 1];
+      const tasa = ant && ant.valor > 0 ? Math.round((valor / ant.valor) * 10000) / 100 : null;
+      // Más del 100 % no es un paso del embudo (ventas que no vinieron de leads): sin tasa.
+      pasos.push({ id, valor, cada, tasa: tasa !== null && tasa <= 100 ? tasa : null, costo: inv > 0 && valor > 0 ? r2((inv / valor) * cada) : null });
+    };
+    const leads = typeof s.resultados === 'number' ? s.resultados : null;
+    const alcance = dePauta('alcance'), impresiones = dePauta('impresiones'), clics = dePauta('clics');
+    if (alcance > 0) paso('alcance', alcance, 1000);
+    else if (impresiones > 0) paso('impresiones', impresiones, 1000);
+    // Clics por debajo de los leads (campañas de mensajes que no los cuentan) no son un paso.
+    if (clics > 0 && !(leads !== null && clics < leads)) paso('clics', clics);
+    if (leads !== null) paso('leads', leads);
+    const ventas = typeof s.ventas === 'number' ? s.ventas : null;
+    if (ventas !== null) paso('ventas', ventas);
+    const monto = typeof s.ventasMonto === 'number' ? s.ventasMonto : null;
+    return { moneda: s.moneda, inversion: inv, pasos, monto, retorno: monto !== null && inv > 0 ? r2(monto / inv) : null, faltaVentas: ventas === null };
   }
 
-  // Costo por lead de cada tienda: del nivel que más pauta tenga con lugar en
-  // el nombre (los conjuntos suelen ser uno por tienda). `general` es lo que no
-  // dice tienda; `cubre` el % de la pauta que sí.
-  function zonas(doc) {
-    const vacio = { nivel: null, filas: [], general: null, total: 0, promedio: null, cubre: 0 };
-    let elegido = null;
-    niveles(doc).forEach(nv => {
-      const c = campanas(doc, nv);
-      const conZona = c.filas.filter(f => f.zona).reduce((s, f) => s + f.inversion, 0);
-      const cubre = c.total > 0 ? conZona / c.total : 0;
-      if (!elegido || cubre > elegido.cubre + 0.001) elegido = { nv, c, cubre };
+  // ── Carga en palabras (2026-12-13) ──────────────────────────────
+  // Se escribe como se dice: «invertimos L 12 mil y llegaron 950 mensajes;
+  // alcance 85 mil. Instagram: 300 seguidores nuevos. Vendimos 12 por L 450
+  // mil». Cada número va con la palabra de al lado: la de antes si la frase
+  // arranca con la palabra («alcance 85 mil»), la de después si arranca con el
+  // número («1,850 mensajes»). Si la frase nombra una red, va a esa y sigue ahí
+  // hasta que se nombre otra; lo de pauta (inversión, mensajes…) va a la pauta
+  // de esa red. No guarda nada: devuelve lo entendido para pasarlo al
+  // formulario y, en `dudas`, lo que no supo dónde poner.
+  const REDES_TEXTO = [
+    ['tiktok_ads', /\btik ?tok ads\b|\b(pauta|anuncios) (de|en) tik ?tok\b/],
+    ['tiktok', /\btik ?tok\b/],
+    ['instagram', /\binstagram\b|\big\b/],
+    ['facebook', /\bfacebook\b|\bfb\b/],
+    ['meta_ads', /\bmeta ads\b|\bmeta\b|\bpauta\b/],
+  ];
+  // De lo más específico a lo más general: la primera que calza se queda con ese pedazo.
+  const CAMPOS_TEXTO = [
+    ['mensajes', /\bleads? (por|de) mensajes?/g],
+    ['leads', /\bleads? (por|de) formularios?/g],
+    ['seguidores_nuevos', /\b(seguidores? nuevos?|nuevos? seguidores?)/g],
+    ['seguidores', /\b(seguidores?|followers?)/g],
+    ['monto', /\b(factur\w*|ingresos?|monto|total vendido|en ventas)/g],
+    ['cantidad', /\b(ventas?|vend\w*|compras?|compraron|cierres?|cerramos|cerraron)/g],
+    ['inversion', /\b(invers\w*|invert\w*|invirt\w*|gast\w*|presupuesto)/g],
+    ['mensajes', /\b(mensajes?|conversaciones?|chats?|whats ?app|escribieron)/g],
+    ['leads', /\b(formularios?|leads?|clientes? potenciales?|registros?|prospectos?)/g],
+    ['alcance', /\b(alcance|alcanz\w*|personas|cuentas)/g],
+    ['impresiones', /\bimpresiones?/g],
+    ['clics', /\b(clics?|clicks?)/g],
+    ['interacciones', /\b(interacciones?|me gusta|likes?|reacciones?|comentarios?|compartidos?)/g],
+    ['reproducciones', /\b(visualizaciones?|reproducciones?|vistas|views)/g],
+    ['publicaciones', /\b(publicaciones?|posts?|publicamos)/g],
+    ['anuncios', /\banuncios? activos?/g],
+  ];
+  const NUM_TEXTO = /(?:\b(?:l|lps|hnl|usd)\.?\s*|\$\s*)?\d[\d.,]*(?:\s\d{3}(?!\d))*(?:\s*(?:millones|millon|mill|mm|mil|k|m)\b)?(?:\s*(?:de\s+)?(?:lempiras|lps|hnl|dolares|usd)\b)?/g;
+  const NO_ES_DATO_ANTES = /\b(del|al|el|dia|dias|hasta|desde)\s*$/;
+  const NO_ES_DATO_DESPUES = /^\s*(%|por ciento|(de\s+)?(enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre|octubre|noviembre|diciembre)\b|dias?\b|semanas?\b|meses?\b|anos?\b|horas?\b)/;
+  function leerTexto(texto, { red = 'meta_ads' } = {}) {
+    const out = { redes: {}, ventas: {}, entendido: [], dudas: [] };
+    let actual = REDES.some(r => r.id === red) ? red : 'meta_ads';
+    const tiene = (id, campo) => REDES.find(r => r.id === id).campos.includes(campo);
+    const destino = (campo) => {
+      if (campo === 'cantidad' || campo === 'monto') return 'ventas';
+      if (tiene(actual, campo)) return actual;
+      const pauta = actual === 'tiktok' || actual === 'tiktok_ads' ? 'tiktok_ads' : 'meta_ads';
+      return tiene(pauta, campo) ? pauta : null;
+    };
+    const poner = (campo, n, frase) => {
+      const valor = numero(n.crudo, { entero: !esPlata(campo) });
+      if (valor === null) return;
+      const dest = destino(campo);
+      if (!dest) { out.dudas.push(`«${frase.trim()}»: ¿de qué red? Nombrala antes (Facebook, Instagram o TikTok).`); return; }
+      const moneda = esPlata(campo) ? n.moneda : null;
+      if (dest === 'ventas') out.ventas[campo] = valor;
+      else {
+        out.redes[dest] = { ...(out.redes[dest] || {}), [campo]: valor };
+        if (campo === 'inversion' && moneda) out.redes[dest].moneda = moneda;
+      }
+      out.entendido = out.entendido.filter(x => !(x.red === dest && x.campo === campo));
+      out.entendido.push({ red: dest, campo, valor, moneda });
+    };
+    sinMarcas(texto || '').split(/[;\n]+|,(?!\d)|\.\s+(?=[a-z])|\s+y\s+|\s+e\s+/).forEach(f => {
+      if (!f || !f.trim()) return;
+      const r = REDES_TEXTO.find(([, re]) => re.test(f));
+      if (r) actual = r[0];
+      // Los números (sin fechas, porcentajes ni duraciones) y las palabras conocidas, con su lugar.
+      const nums = [];
+      NUM_TEXTO.lastIndex = 0;
+      for (let m = NUM_TEXTO.exec(f); m; m = NUM_TEXTO.exec(f)) {
+        const i = m.index, j = i + m[0].length, antes = f.slice(0, i);
+        if (NO_ES_DATO_ANTES.test(antes) || NO_ES_DATO_DESPUES.test(f.slice(j))) continue;
+        const moneda = monedaEn(m[0]);
+        nums.push({ i, j, crudo: m[0], moneda, mas: /\+\s*$/.test(antes) });
+      }
+      if (!nums.length) return;
+      const kws = [];
+      CAMPOS_TEXTO.forEach(([campo, re]) => {
+        re.lastIndex = 0;
+        for (let k = re.exec(f); k; k = re.exec(f)) {
+          const i = k.index, j = i + k[0].length;
+          if (!kws.some(x => i < x.j && j > x.i) && !nums.some(x => i < x.j && j > x.i)) kws.push({ campo, i, j });
+        }
+      });
+      kws.sort((a, b) => a.i - b.i);
+      const palabraPrimero = kws.length > 0 && kws[0].i < nums[0].i;
+      const hayVentas = kws.some(k => k.campo === 'cantidad' || k.campo === 'monto');
+      const nuevos = /\b(gan\w*|sum\w*|nuevos?)\b/.test(f);
+      const usadas = new Set();
+      const libre = (a, b, n) => !nums.some(o => o !== n && o.i >= a && o.j <= b);
+      nums.forEach(n => {
+        const despues = kws.find(k => k.i >= n.j && !usadas.has(k) && libre(n.j, k.i, n));
+        const previa = [...kws].reverse().find(k => k.j <= n.i && !usadas.has(k) && libre(k.j, n.i, n));
+        const k = palabraPrimero ? (previa || despues) : (despues || previa);
+        if (k) usadas.add(k);
+        let campo = k ? k.campo : null;
+        // Plata en una frase de ventas es el monto («vendimos 12 por L 450 mil»);
+        // plata suelta, la inversión.
+        if (n.moneda && (campo === 'cantidad' || (!campo && hayVentas))) campo = 'monto';
+        else if (n.moneda && !campo) campo = 'inversion';
+        if (campo === 'seguidores' && (n.mas || nuevos)) campo = 'seguidores_nuevos';
+        if (!campo) { out.dudas.push(`«${n.crudo.trim()}»: no sé qué dato es. Escribí al lado qué es (mensajes, alcance…).`); return; }
+        poner(campo, n, f);
+      });
     });
-    if (!elegido) return vacio;
-    const { c } = elegido;
-    const grupos = new Map();
-    c.filas.forEach(f => {
-      const k = f.zona || '';
-      const g = grupos.get(k) || { zona: f.zona || null, inversion: 0, leads: 0, clics: 0, filas: [] };
-      g.inversion += f.inversion; g.leads += f.leads; g.clics += f.clics; g.filas.push(f);
-      grupos.set(k, g);
-    });
-    const todas = [...grupos.values()].map(g => {
-      const costoPorLead = g.leads > 0 ? r2(g.inversion / g.leads) : null;
-      const veces = vecesDe(costoPorLead, c.promedio);
-      return {
-        ...g, inversion: r2(g.inversion), costoPorLead, veces,
-        participacion: c.total > 0 ? Math.round((g.inversion / c.total) * 1000) / 10 : 0,
-        // Sin leads: si alguna de sus filas los buscaba, gastó sin traerlos.
-        estado: g.leads === 0 ? (g.filas.some(f => f.estado === 'sin-leads') ? 'sin-leads' : 'otro') : estadoCosto(costoPorLead, c.promedio),
-      };
-    });
-    const filas = todas.filter(g => g.zona).sort((a, b) => (a.costoPorLead ?? Infinity) - (b.costoPorLead ?? Infinity) || b.inversion - a.inversion);
-    return { nivel: elegido.nv, filas, general: todas.find(g => !g.zona) || null, total: c.total, promedio: c.promedio, cubre: Math.round(elegido.cubre * 1000) / 10 };
+    return out;
   }
 
   // ── Día a día y semana contra semana (2026-12-12) ────────────────
@@ -750,8 +879,10 @@ const LoopaResultados = (function () {
     return out;
   }
 
-  // Cada fila contra la del mes anterior con el mismo nombre y nivel. El costo
-  // por lead es un cociente: se compara aunque el mes esté en curso.
+  // Cada fila contra la del mes anterior con el mismo nombre y nivel (sin
+  // importar mayúsculas, tildes ni signos). El costo por lead es un cociente:
+  // se compara aunque el mes esté en curso.
+  const palabras = (s) => ` ${sinTildes(s).replace(/[^a-z0-9]+/g, ' ').trim()} `;
   function contraMesAnterior(filas, docAnterior, nivel) {
     if (!docAnterior) return filas;
     const clave = (f) => [f.nombre, nivel === 'anuncio' ? f.conjunto : nivel === 'conjunto' ? f.campana : ''].map(palabras).join('|');
@@ -881,10 +1012,10 @@ const LoopaResultados = (function () {
       }
     }
 
-    // Una campaña con casi toda la pauta y sin detalle: no se ve cada tienda.
+    // Una campaña con casi toda la pauta y sin detalle: no se ve qué parte rinde.
     if (nvs.length === 1 && nvs[0] === 'campana') {
       const top = campanas(d, 'campana').filas[0];
-      if (top && top.participacion >= 70 && !top.zona) add('info', 'concentracion', `Una campaña lleva el ${fmtNum(top.participacion, 1)} % de la pauta`, `«${top.nombre}» junta casi todo: sin el detalle por conjunto de anuncios no se ve el costo por lead de cada tienda.`, 'Cargá el informe por conjunto de anuncios.');
+      if (top && top.participacion >= 70) add('info', 'concentracion', `Una campaña lleva el ${fmtNum(top.participacion, 1)} % de la pauta`, `«${top.nombre}» junta casi todo: sin el detalle por conjunto de anuncios no se ve qué parte de esa plata rinde más.`, 'Cargá también el informe por conjunto de anuncios.');
     }
     if (!cerrado) {
       const faltan = diasSinCarga(d, mes, corte);
@@ -893,7 +1024,7 @@ const LoopaResultados = (function () {
     return out.sort((a, b) => ORDEN_DIAG[a.nivel] - ORDEN_DIAG[b.nivel]);
   }
 
-  return { NIVELES, niveles, nivelDe, juntarFilas, juntarAvance, zonaDe, zonas, sumarDias, corteDeMes, lineaAcumulada, tramo, serieDiaria, semanas, cierreEstimado, contraAnterior, diasSinCarga, contraMesAnterior, ranking, diagnostico,
+  return { NIVELES, niveles, nivelDe, juntarFilas, juntarAvance, embudo, leerTexto, monedaEn, VENTAS, sumarDias, corteDeMes, lineaAcumulada, tramo, serieDiaria, semanas, cierreEstimado, contraAnterior, diasSinCarga, contraMesAnterior, ranking, diagnostico,
     campanas, serieDelMes, esFecha, diasCubiertos, proyeccion, ritmo, puntoDeAvance, REDES, METRICAS, MONEDAS, esMes, mesDe, mesActual, sumarMeses, mesAnterior, ultimoDia, nombreMes, docId, enCurso, numero, normalizar, resumen, cambio, comparar, alertas, partirCsv, leerCsvMetaAds };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = LoopaResultados;

@@ -28,7 +28,7 @@ formulario completado).
      con cuánto se pagó de más y cuántos leads traería esa plata en lo mejor;
    - lo que buscaba otro objetivo (clics) cuando se quieren mensajes;
    - el costo por lead que se dispara en la última semana;
-   - una campaña que se lleva casi toda la pauta (sin detalle por tienda);
+   - una campaña que se lleva casi toda la pauta (sin detalle por conjunto);
    - días sin carga (su parte se reparte pareja y se marca como estimada);
    - lo bueno: el lead más barato y el avance contra los mismos días del mes
      anterior.
@@ -43,11 +43,11 @@ formulario completado).
    qué día se supera al ritmo actual, o con cuánto cerraría si no llega.
 5. **Últimos 7 días contra los 7 anteriores** (`PanelSemana`): barras diarias
    y tabla de leads, costo por lead, inversión y leads por día con su cambio.
-6. **Costo por lead de cada tienda** (`PanelTiendas`): la tienda sale del
-   nombre de la campaña, el conjunto o el anuncio (`zonaDe`, nombres de lugares
-   de Honduras). Usa el nivel que más pauta cubre. Barras contra el promedio.
-   Si ningún nombre dice la tienda, explica en 3 pasos cómo armar y exportar
-   por conjunto de anuncios para verla.
+6. **Embudo del mes** (`PanelEmbudo`, desde el 2026-12-13; reemplaza a las
+   tiendas): personas alcanzadas (o veces que se mostró) → clics → leads →
+   ventas, con la tasa entre pasos, el costo de cada paso y, con el monto
+   vendido, cuánto vuelve por cada lempira o dólar de pauta. Es igual para
+   cualquier negocio. Si faltan las ventas, las pide con un botón.
 7. **Mejores y peores** (`PanelRanking`), del nivel más fino que haya: los 3
    leads más baratos, los 3 más caros (con cuánto pagaron de más) y lo que
    gastó sin traer leads.
@@ -55,9 +55,10 @@ formulario completado).
    según lo cargado. Barra de reparto de la pauta por estado, y una fila por
    cada uno con inversión, leads, costo por lead (semáforo contra el
    promedio), cambio contra el mes anterior, frecuencia, CTR, CPM y alcance
-   cuando existen, la tienda como etiqueta y el conjunto o campaña de origen.
-9. **Cargar datos** (abajo, plegado): importar el CSV o editar a mano, igual
-   que antes. El cargador diario sigue funcionando sin cambios.
+   cuando existen, y el conjunto o campaña de origen.
+9. **Cargar datos** (abajo, plegado): importar el CSV, escribir los datos como
+   se dicen («invertimos L 12 mil y llegaron 950 mensajes») o campo por
+   campo, con la pestaña **Ventas** (cantidad y monto).
 
 Estilo de la casa: sin mayúsculas, rellenos suaves, colores `--ok`, `--warn`,
 `--danger`, `--info`, decimales con punto (es-HN), montos chicos siempre con
@@ -91,7 +92,6 @@ Cada fila de `anuncios` suma, cuando el CSV los trae:
 |---|---|
 | `nivel` | `campana`, `conjunto` o `anuncio` (sin nivel = campaña, como antes) |
 | `campana`, `conjunto` | de dónde viene la fila |
-| `zona` | tienda o lugar sacado del nombre |
 | `frecuencia`, `alcance`, `impresiones`, `clics` | entrega |
 | `activa` | según la columna Entrega |
 | `al` | último día con datos de esa fila |
@@ -103,17 +103,18 @@ conjuntos y anuncios por gasto).
 
 ## Funciones nuevas (`_fuente/datos/resultados.js`, puras y con pruebas)
 
-`niveles`, `juntarFilas`, `juntarAvance`, `zonaDe`, `zonas`,
+`niveles`, `juntarFilas`, `juntarAvance`, `embudo`, `leerTexto`, `monedaEn`,
 `lineaAcumulada`, `tramo`, `serieDiaria`, `semanas`, `cierreEstimado`,
 `contraAnterior`, `diasSinCarga`, `contraMesAnterior`, `ranking`,
 `diagnostico`. `campanas` ahora acepta el nivel y calcula el promedio con la
-regla de arriba. Pruebas: `integracion/test/resultados.test.cjs` (20).
+regla de arriba. `numero` entiende los números como se escriben. Pruebas:
+`integracion/test/resultados.test.cjs` (26).
 
-## Propuesta pendiente: el cargador diario
+## El cargador diario (hecho el 2026-12-12)
 
 Hoy la tarea de las 7:00 exporta por **campaña**. Con eso la pantalla ya
-muestra todo lo de arriba menos tiendas, frecuencia por tienda y el ranking de
-anuncios. Para exprimirla hay que cambiar el informe que exporta:
+muestra todo lo de arriba menos la frecuencia y el ranking por conjunto o
+anuncio. Para exprimirla hay que cambiar el informe que exporta:
 
 - nivel **conjunto de anuncios** (y, si se puede, un segundo informe por
   anuncio);
@@ -125,6 +126,27 @@ Esto toca la skill `resultados-diarios` y su script: **se hace sólo con el sí
 de Ángel y después de publicar la pantalla nueva** (la publicada hoy no
 entiende esos niveles).
 
+## 2026-12-13 · Datos estándar para cualquier negocio
+
+Regla de Ángel: la plataforma no muestra nada armado para un cliente en
+particular, y los datos se escriben como se dicen.
+
+- **Se quitó**: el panel de tiendas, la lista de lugares de Honduras
+  (`LUGARES`), `zonaDe`/`zonas`, la etiqueta de tienda del detalle, el
+  campo `zona` de las filas y los textos que pedían nombrar los conjuntos por
+  tienda. Las filas viejas que tengan `zona` guardada no molestan: no se lee.
+- **Se agregó**: el embudo del mes (`embudo`); `numero` con «15 mil»,
+  «1.5k», «2 millones», «L 12,345.67» o «12.345,67» (en lo que se cuenta,
+  «1.850» es 1,850); `leerTexto`, que reparte una frase en redes y campos y
+  avisa lo que no entiende; `monedaEn` («L 8 mil» pone lempiras); la pestaña
+  Ventas, lo leído debajo de cada campo («= L 8,000») y un aviso que no deja
+  guardar algo que no se entiende.
+- **Orgánico**: el alcance suma sólo Facebook, Instagram y TikTok
+  (`alcanceOrganico`); el de la pauta va en la entrega y en el embudo.
+- **Carga diaria**: el script informa el conjunto más barato y el más caro
+  (`masBarato`, `masCaro`) en vez de tiendas.
+- Sin cambios de reglas de Firestore: `ventas` ya era un mapa.
+
 ## Cómo se probó
 
 - Unitarias: 379/379 (`node --test integracion/test/*.test.cjs`).
@@ -134,3 +156,7 @@ entiende esos niveles).
 - CSV inventados (anuncios por día y conjuntos) importados en un cliente de
   prueba sin guardar: diagnóstico, tiendas, ranking, entrega y detalle.
 - Sin errores en la consola.
+- 2026-12-13: unitarias 385/385; vista local con un cliente inventado: una
+  frase con pauta, Instagram y ventas, campos con «L 8 mil» y «1.250», el
+  aviso de guardado con un valor que no se entiende (no guardó), el botón
+  «Cargar ventas» del embudo y la vista de celular (375 px).
