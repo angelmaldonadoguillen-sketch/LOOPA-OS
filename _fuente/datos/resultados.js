@@ -8,7 +8,8 @@
 //
 //   loopa_results/{clienteId}_{AAAA-MM}
 //     redes.{meta_ads|facebook|instagram|tiktok|tiktok_ads}.{métrica}: número
-//     ventas.{cantidad, monto}   lo que el cliente reporta (opcional)
+//     ventas.{cantidad, monto}   ya no se carga (Axioma no lleva las ventas del
+//                                cliente, 2026-12-13): lo guardado se lee, nada más
 //     anuncios[]                 detalle del mes (del CSV de Meta), opcional
 //     fuentes[]                  de dónde salió cada dato y cuándo
 //
@@ -17,8 +18,8 @@
 //
 // 2026-12-13 · Datos estándar para cualquier negocio (regla de Ángel): nada
 // armado para un cliente en particular (se quitaron las «tiendas» que salían de
-// nombres de lugares de Honduras). Lo mismo para todos: pauta, orgánico,
-// ventas y el embudo que las une. A mano se escribe como se dice («15 mil»,
+// nombres de lugares de Honduras). Lo mismo para todos: pauta, orgánico y el
+// embudo que las une. Sin ventas: Axioma no las carga. A mano se escribe como se dice («15 mil»,
 // «invertimos L 12 mil y llegaron 950 mensajes»): ver `numero` y `leerTexto`.
 //
 // Puro: sin DOM ni Firebase. Se prueba con Node (integracion/test/resultados.test.cjs).
@@ -51,12 +52,6 @@ const LoopaResultados = (function () {
     seguidores: { label: 'Seguidores al cierre', ayuda: 'Total de seguidores el último día del mes.' },
     publicaciones: { label: 'Publicaciones', ayuda: 'Publicaciones del mes.' },
   };
-  // Ventas del mes: lo que reporta el cliente (2026-12-13). Sirven para
-  // cualquier negocio y cierran el embudo: costo por venta y retorno.
-  const VENTAS = [
-    { id: 'cantidad', label: 'Ventas cerradas', ayuda: 'Las ventas que cerró el cliente en el mes (lo que reporta).' },
-    { id: 'monto', label: 'Monto vendido', ayuda: 'Total de esas ventas, en la misma moneda de la pauta.' },
-  ];
   const MONEDAS = ['USD', 'HNL'];
   const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 
@@ -588,11 +583,12 @@ const LoopaResultados = (function () {
 
   // ── Embudo del mes (2026-12-13) ─────────────────────────────────
   // El mismo para cualquier negocio y con datos que trae cualquier cuenta: a
-  // cuántas personas llegó la pauta, cuántas hicieron clic, cuántas
-  // escribieron o dejaron sus datos (leads) y cuántas compraron (lo que reporta
-  // el cliente). Cada paso con su tasa contra el anterior y lo que costó; con
-  // el monto vendido, cuánto volvió por cada peso de pauta. Reemplaza a las
-  // «tiendas», que salían de nombres de lugares y servían para un solo cliente.
+  // cuántas personas llegó la pauta, cuántas hicieron clic y cuántas
+  // escribieron o dejaron sus datos (leads). Cada paso con su tasa contra el
+  // anterior, lo que costó y cuántos de cada mil del primer paso llegaron hasta
+  // él (`mil`: la lectura en puntos del panel). Sin ventas: Axioma no las carga
+  // (2026-12-13). Reemplaza a las «tiendas», que salían de nombres de lugares y
+  // servían para un solo cliente.
   function embudo(doc) {
     const d = normalizar(doc);
     const s = resumen(d);
@@ -604,9 +600,11 @@ const LoopaResultados = (function () {
     const pasos = [];
     const paso = (id, valor, cada = 1) => {
       const ant = pasos[pasos.length - 1];
+      const base = pasos.length ? pasos[0].valor : 0;
       const tasa = ant && ant.valor > 0 ? Math.round((valor / ant.valor) * 10000) / 100 : null;
-      // Más del 100 % no es un paso del embudo (ventas que no vinieron de leads): sin tasa.
-      pasos.push({ id, valor, cada, tasa: tasa !== null && tasa <= 100 ? tasa : null, costo: inv > 0 && valor > 0 ? r2((inv / valor) * cada) : null });
+      // Más del 100 % no es un paso del embudo: sin tasa.
+      pasos.push({ id, valor, cada, tasa: tasa !== null && tasa <= 100 ? tasa : null, costo: inv > 0 && valor > 0 ? r2((inv / valor) * cada) : null,
+        mil: base > 0 ? Math.round((valor / base) * 10000) / 10 : null });
     };
     const leads = typeof s.resultados === 'number' ? s.resultados : null;
     const alcance = dePauta('alcance'), impresiones = dePauta('impresiones'), clics = dePauta('clics');
@@ -615,21 +613,20 @@ const LoopaResultados = (function () {
     // Clics por debajo de los leads (campañas de mensajes que no los cuentan) no son un paso.
     if (clics > 0 && !(leads !== null && clics < leads)) paso('clics', clics);
     if (leads !== null) paso('leads', leads);
-    const ventas = typeof s.ventas === 'number' ? s.ventas : null;
-    if (ventas !== null) paso('ventas', ventas);
-    const monto = typeof s.ventasMonto === 'number' ? s.ventasMonto : null;
-    return { moneda: s.moneda, inversion: inv, pasos, monto, retorno: monto !== null && inv > 0 ? r2(monto / inv) : null, faltaVentas: ventas === null };
+    return { moneda: s.moneda, inversion: inv, pasos };
   }
 
   // ── Carga en palabras (2026-12-13) ──────────────────────────────
   // Se escribe como se dice: «invertimos L 12 mil y llegaron 950 mensajes;
-  // alcance 85 mil. Instagram: 300 seguidores nuevos. Vendimos 12 por L 450
-  // mil». Cada número va con la palabra de al lado: la de antes si la frase
+  // alcance 85 mil. Instagram: 300 seguidores nuevos». Cada número va con la
+  // palabra de al lado: la de antes si la frase
   // arranca con la palabra («alcance 85 mil»), la de después si arranca con el
   // número («1,850 mensajes»). Si la frase nombra una red, va a esa y sigue ahí
   // hasta que se nombre otra; lo de pauta (inversión, mensajes…) va a la pauta
   // de esa red. No guarda nada: devuelve lo entendido para pasarlo al
-  // formulario y, en `dudas`, lo que no supo dónde poner.
+  // formulario y, en `dudas`, lo que no supo dónde poner. Las ventas no se
+  // cargan (Axioma no las lleva): si se escriben, se avisa y no van a ningún
+  // lado; la plata de esa frase tampoco pasa por inversión.
   const REDES_TEXTO = [
     ['tiktok_ads', /\btik ?tok ads\b|\b(pauta|anuncios) (de|en) tik ?tok\b/],
     ['tiktok', /\btik ?tok\b/],
@@ -664,7 +661,7 @@ const LoopaResultados = (function () {
   // qué dato es), duda (no se supo) o pisado (otro número del mismo dato lo
   // reemplazó). i y j son posiciones en el texto tal como se escribió.
   function leerTexto(texto, { red = 'meta_ads' } = {}) {
-    const out = { redes: {}, ventas: {}, entendido: [], dudas: [], marcas: [] };
+    const out = { redes: {}, entendido: [], dudas: [], marcas: [] };
     // Sin tildes y en minúsculas letra por letra, recordando de qué letra del
     // original sale cada una (una tilde escrita aparte no corre las marcas).
     const crudo = String(texto || '');
@@ -676,6 +673,8 @@ const LoopaResultados = (function () {
     }
     ori.push(crudo.length);
     const marcar = (tipo, a, b, extra) => { out.marcas.push({ tipo, i: ori[a], j: ori[b], ...extra }); };
+    // Los avisos citan lo escrito tal cual («L 450 mil», no «l 450 mil»).
+    const tal = (a, b) => crudo.slice(ori[a], ori[b]).trim();
     let actual = REDES.some(r => r.id === red) ? red : 'meta_ads';
     const tiene = (id, campo) => REDES.find(r => r.id === id).campos.includes(campo);
     const destino = (campo) => {
@@ -688,13 +687,11 @@ const LoopaResultados = (function () {
       const valor = numero(n.crudo, { entero: !esPlata(campo) });
       if (valor === null) return;
       const dest = destino(campo);
-      if (!dest) { out.dudas.push(`«${frase.trim()}»: ¿de qué red? Nombrala antes (Facebook, Instagram o TikTok).`); marcar('duda', o + n.i, o + n.j); return; }
+      if (dest === 'ventas') { out.dudas.push(`«${tal(o + n.i, o + n.j)}»: las ventas del cliente no se cargan en Resultados.`); marcar('duda', o + n.i, o + n.j); return; }
+      if (!dest) { out.dudas.push(`«${tal(o, o + frase.length)}»: ¿de qué red? Nombrala antes (Facebook, Instagram o TikTok).`); marcar('duda', o + n.i, o + n.j); return; }
       const moneda = esPlata(campo) ? n.moneda : null;
-      if (dest === 'ventas') out.ventas[campo] = valor;
-      else {
-        out.redes[dest] = { ...(out.redes[dest] || {}), [campo]: valor };
-        if (campo === 'inversion' && moneda) out.redes[dest].moneda = moneda;
-      }
+      out.redes[dest] = { ...(out.redes[dest] || {}), [campo]: valor };
+      if (campo === 'inversion' && moneda) out.redes[dest].moneda = moneda;
       if (out.entendido.some(x => x.red === dest && x.campo === campo)) {
         out.marcas = out.marcas
           .filter(m => !(m.tipo === 'palabra' && m.red === dest && m.campo === campo))
@@ -744,12 +741,12 @@ const LoopaResultados = (function () {
         const k = palabraPrimero ? (previa || despues) : (despues || previa);
         if (k) usadas.add(k);
         let campo = k ? k.campo : null;
-        // Plata en una frase de ventas es el monto («vendimos 12 por L 450 mil»);
-        // plata suelta, la inversión.
+        // Plata en una frase de ventas es de las ventas («vendimos 12 por L 450
+        // mil»), que no se cargan; plata suelta, la inversión.
         if (n.moneda && (campo === 'cantidad' || (!campo && hayVentas))) campo = 'monto';
         else if (n.moneda && !campo) campo = 'inversion';
         if (campo === 'seguidores' && (n.mas || nuevos)) campo = 'seguidores_nuevos';
-        if (!campo) { out.dudas.push(`«${n.crudo.trim()}»: no sé qué dato es. Escribí al lado qué es (mensajes, alcance…).`); marcar('duda', o + n.i, o + n.j); return; }
+        if (!campo) { out.dudas.push(`«${tal(o + n.i, o + n.j)}»: no sé qué dato es. Escribí al lado qué es (mensajes, alcance…).`); marcar('duda', o + n.i, o + n.j); return; }
         poner(campo, n, f, o, k);
       });
     });
@@ -1051,7 +1048,7 @@ const LoopaResultados = (function () {
     return out.sort((a, b) => ORDEN_DIAG[a.nivel] - ORDEN_DIAG[b.nivel]);
   }
 
-  return { NIVELES, niveles, nivelDe, juntarFilas, juntarAvance, embudo, leerTexto, monedaEn, VENTAS, sumarDias, corteDeMes, lineaAcumulada, tramo, serieDiaria, semanas, cierreEstimado, contraAnterior, diasSinCarga, contraMesAnterior, ranking, diagnostico,
+  return { NIVELES, niveles, nivelDe, juntarFilas, juntarAvance, embudo, leerTexto, monedaEn, sumarDias, corteDeMes, lineaAcumulada, tramo, serieDiaria, semanas, cierreEstimado, contraAnterior, diasSinCarga, contraMesAnterior, ranking, diagnostico,
     campanas, serieDelMes, esFecha, diasCubiertos, proyeccion, ritmo, puntoDeAvance, REDES, METRICAS, MONEDAS, esMes, mesDe, mesActual, sumarMeses, mesAnterior, ultimoDia, nombreMes, docId, enCurso, numero, normalizar, resumen, cambio, comparar, alertas, partirCsv, leerCsvMetaAds };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = LoopaResultados;

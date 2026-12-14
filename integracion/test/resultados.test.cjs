@@ -315,30 +315,36 @@ test('CSV con coma decimal: «13250,40» es trece mil y no un millón', () => {
   assert.equal(r.anuncios[0].frecuencia, 2.82);
 });
 
-test('embudo: personas → clics → leads → ventas, con tasa, costo y retorno', () => {
+test('embudo: personas → clics → leads, con tasa, costo y cuántos de cada mil (sin ventas)', () => {
   const e = R.embudo({ redes: { meta_ads: { inversion: 10000, moneda: 'HNL', alcance: 100000, clics: 4000, mensajes: 900, leads: 100 } }, ventas: { cantidad: 50, monto: 250000 } });
-  assert.deepEqual(e.pasos.map(p => [p.id, p.valor, p.tasa, p.costo]), [
-    ['alcance', 100000, null, 100], ['clics', 4000, 4, 2.5], ['leads', 1000, 25, 10], ['ventas', 50, 5, 200],
-  ]);
-  assert.equal(e.retorno, 25, 'cada lempira de pauta trajo 25 en ventas');
-  assert.equal(e.faltaVentas, false);
-  const sinVentas = R.embudo({ redes: { meta_ads: { inversion: 12345.67, moneda: 'HNL', impresiones: 401230, mensajes: 1850 } } });
-  assert.deepEqual(sinVentas.pasos.map(p => p.id), ['impresiones', 'leads'], 'sin alcance, las impresiones; sin clics, directo a leads');
-  assert.equal(sinVentas.faltaVentas, true);
+  assert.deepEqual(e.pasos.map(p => [p.id, p.valor, p.tasa, p.costo, p.mil]), [
+    ['alcance', 100000, null, 100, null], ['clics', 4000, 4, 2.5, 40], ['leads', 1000, 25, 10, 10],
+  ], 'las ventas guardadas de antes no entran: Axioma no las carga');
+  assert.equal(e.retorno, undefined);
+  const sinAlcance = R.embudo({ redes: { meta_ads: { inversion: 12345.67, moneda: 'HNL', impresiones: 401230, mensajes: 1850 } } });
+  assert.deepEqual(sinAlcance.pasos.map(p => p.id), ['impresiones', 'leads'], 'sin alcance, las impresiones; sin clics, directo a leads');
+  assert.equal(sinAlcance.pasos[1].mil, 4.6, 'de cada mil veces que se mostró, 4.6 escribieron');
   const pocosClics = R.embudo({ redes: { meta_ads: { inversion: 100, moneda: 'USD', alcance: 5000, clics: 10, mensajes: 40 } } });
   assert.deepEqual(pocosClics.pasos.map(p => p.id), ['alcance', 'leads'], 'menos clics que leads (campañas de mensajes): no es un paso');
   assert.deepEqual(R.embudo({}).pasos, []);
 });
 
-test('carga en palabras: cada número con su palabra, la red que se nombra y las ventas', () => {
-  const t = R.leerTexto('Invertimos L 12 mil y llegaron 950 mensajes; 40 formularios, alcance 85 mil. Instagram: 300 seguidores nuevos, 12 mil visualizaciones. Facebook 1.2k interacciones. Vendimos 12 por L 450 mil. Del 1 al 12 de diciembre.');
+test('carga en palabras: cada número con su palabra y la red que se nombra; las ventas no se cargan', () => {
+  const t = R.leerTexto('Invertimos L 12 mil y llegaron 950 mensajes; 40 formularios, alcance 85 mil. Instagram: 300 seguidores nuevos, 12 mil visualizaciones. Facebook 1.2k interacciones. Del 1 al 12 de diciembre.');
   assert.deepEqual(t.redes, {
     meta_ads: { inversion: 12000, moneda: 'HNL', mensajes: 950, leads: 40, alcance: 85000 },
     instagram: { seguidores_nuevos: 300, reproducciones: 12000 },
     facebook: { interacciones: 1200 },
   });
-  assert.deepEqual(t.ventas, { cantidad: 12, monto: 450000 });
+  assert.equal(t.ventas, undefined);
   assert.deepEqual(t.dudas, [], 'las fechas no son datos');
+  const venta = 'Gastamos L 9 mil. Vendimos 12 por L 450 mil';
+  const v = R.leerTexto(venta);
+  assert.deepEqual(v.redes, { meta_ads: { inversion: 9000, moneda: 'HNL' } }, 'la plata de las ventas no pasa por inversión');
+  assert.equal(v.dudas.length, 2);
+  v.dudas.forEach(x => assert.match(x, /las ventas del cliente no se cargan/));
+  assert.match(v.dudas[1], /^«L 450 mil»/, 'cita lo escrito tal cual');
+  assert.deepEqual(v.marcas.filter(m => m.tipo === 'duda').map(m => venta.slice(m.i, m.j)), ['12', 'L 450 mil']);
   assert.deepEqual(R.leerTexto('alcance 85 mil impresiones 400 mil').redes.meta_ads, { alcance: 85000, impresiones: 400000 }, 'la palabra antes del número');
   assert.deepEqual(R.leerTexto('1.850 leads por mensaje').redes.meta_ads, { mensajes: 1850 }, 'como dice la pantalla');
   assert.deepEqual(R.leerTexto('gastamos $300').redes.meta_ads, { inversion: 300, moneda: 'USD' });

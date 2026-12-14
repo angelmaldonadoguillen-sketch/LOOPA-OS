@@ -169,6 +169,30 @@ particular, y los datos se escriben como se dicen.
 - Ojo con el armado: borra el CSS de las clases que no aparecen escritas tal
   cual en el código; las clases que se arman con una variable van en una tabla.
 
+### El mismo día · sin ventas y la lectura en mil puntos
+
+Ángel: «no cargamos ventas del cliente en Axioma… más gráficos, elementos que
+nos ayuden a entender mejor el mensaje».
+
+- **Sin ventas**: el embudo termina en los leads (sin el paso vacío ni el
+  botón «Cargar ventas»), la carga ya no tiene la pestaña Ventas y
+  `leerTexto` no las entiende: si se escriben, avisa que no se cargan y la
+  plata de esa frase no pasa por inversión. Lo guardado antes en `ventas`
+  se sigue leyendo y se vuelve a guardar igual (no se borra nada); `VENTAS`,
+  `retorno` y `faltaVentas` salieron.
+- **Íconos por paso**: personas, vistas, un clic, un mensaje, con el tono del
+  paso.
+- **La lectura en mil puntos**: debajo del cuerno, mil puntos (50 × 20), uno
+  por persona del primer paso, y se encienden las que siguieron (`mil` en
+  cada paso de `embudo`): «de cada mil personas que vieron los anuncios, 14
+  escribieron». Con clics, primero se encienden los que hicieron clic y
+  después, entre ellos, los que escribieron (más grandes y más claros). Los
+  lugares salen de una secuencia que reparte parejo (R2 con un leve
+  corrimiento): siempre los mismos. Se encienden cuando el cuerno termina de
+  llenarse; al señalar un paso se ven los suyos.
+- Cada pieza animada guarda la espera con la que apareció: si la página se
+  vuelve a dibujar a mitad del llenado, no se adelanta.
+
 ## Cómo se probó
 
 - Unitarias: 379/379 (`node --test integracion/test/*.test.cjs`).
@@ -188,3 +212,8 @@ particular, y los datos se escriben como se dicen.
   celular (375 px), las marcas de la casilla (dato, palabra, duda y pisado,
   también en el celular), el destello al pasar al formulario. Sin errores en
   la consola.
+- 2026-12-13, sin ventas y mil puntos: unitarias 386/386; vista local con un
+  cliente inventado: embudo de dos pasos (personas y mensajes) y de tres (con
+  clics), el llenado frenado para ver el orden, señalar cada paso, el panel a
+  media pantalla (540 px) y el celular (375 px), una frase con ventas (avisa
+  y no toca la inversión). Sin errores en la consola.

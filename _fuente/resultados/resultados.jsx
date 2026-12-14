@@ -12,8 +12,8 @@
 //   1. Qué mirar: el diagnóstico, de lo urgente a lo que conviene repetir.
 //   2. Las cifras del mes con su ritmo y el cierre estimado.
 //   3. La curva del mes y la semana contra la anterior, día por día.
-//   4. El embudo del mes (personas → clics → leads → ventas) y los mejores
-//      y peores.
+//   4. El embudo del mes (personas, clics y leads; sin ventas: Axioma no
+//      las carga) y los mejores y peores.
 //   5. El detalle por campaña, conjunto o anuncio (frecuencia, CTR y CPM
 //      cuando el informe los trae) contra el mes anterior.
 //   6. Orgánico, los últimos 6 meses, las cargas y el formulario.
@@ -300,28 +300,52 @@ function ContraAnterior({ ca, s, moneda, mesAnt, mesNombre, ritmoTxt }) {
 
 // 4 · Embudo del mes: el mismo para cualquier negocio (2026-12-13). El mismo
 // día, rediseñado («parece sacado de Claude… metele sazón»): el embudo es una
-// forma, un cuerno que se angosta de la pauta a la venta, y no una lista de
-// barras. Cada paso es una compuerta con su tono: un solo azul que se aclara
-// hacia las ventas (rampa ordinal validada contra la tarjeta oscura: un tono,
-// claridad que sube pareja, el extremo oscuro a 2.6:1). El color va con el
-// paso, no con su lugar: los leads son del mismo azul con o sin clics. El alto
-// va en raíz cúbica para que se vea la caída (de 85 mil personas a 40 ventas)
-// sin que el último paso desaparezca; lo exacto lo dicen los números. Al
-// entrar se llena de izquierda a derecha y las cifras cuentan hasta su valor:
-// la única animación del panel (nada con «reducir movimiento»). Sin ventas, el
-// último paso queda dibujado vacío: se ve lo que falta.
+// forma, un cuerno que se angosta de las personas alcanzadas a las que
+// escribieron, y no una lista de barras. Cada paso es una compuerta con su
+// tono: un solo azul que se aclara hacia el final (rampa ordinal validada
+// contra la tarjeta oscura: un tono, claridad que sube pareja, el extremo
+// oscuro a 2.6:1). El color va con el paso, no con su lugar: los leads son del
+// mismo azul con o sin clics. El alto va en raíz cúbica para que se vea la
+// caída (de 120 mil personas a 1,700 mensajes) sin que el último paso
+// desaparezca; lo exacto lo dicen los números. Al entrar se llena de izquierda
+// a derecha y las cifras cuentan hasta su valor (nada con «reducir
+// movimiento»).
+//
+// Después, el mismo día («no cargamos ventas del cliente… más gráficos,
+// elementos que ayuden a entender el mensaje»): sin el paso de ventas, un ícono
+// por paso (personas, un clic, un mensaje) y, abajo, la lectura en mil puntos:
+// mil personas del primer paso, una por punto, y se encienden las que
+// siguieron. Se entiende sin saber de porcentajes: «de cada mil personas, 14
+// escribieron». Sigue al llenado: los puntos se encienden cuando el cuerno
+// termina de llenarse, y al señalar un paso se ven los suyos.
 const PASO_EMBUDO = {
-  alcance: { l: 'personas alcanzadas', costo: 'por cada mil personas' },
-  impresiones: { l: 'veces que se mostró', costo: 'por cada mil veces' },
+  alcance: { l: 'personas alcanzadas', costo: 'por cada mil personas', mil: 'De cada mil personas que vieron los anuncios', punto: 'Cada punto es una persona.' },
+  impresiones: { l: 'veces que se mostró', costo: 'por cada mil veces', mil: 'Por cada mil veces que se mostraron los anuncios', punto: 'Cada punto es una vez que se mostró.' },
   clics: { l: 'hicieron clic', costo: 'por clic' },
   leads: { l: 'escribieron o dejaron sus datos', costo: 'por lead' },
-  ventas: { l: 'compraron', costo: 'por venta' },
 };
-const TONO_PASO = { alcance: 'rgb(62, 100, 168)', impresiones: 'rgb(62, 100, 168)', clics: 'rgb(94, 135, 201)', leads: 'rgb(130, 166, 222)', ventas: 'rgb(175, 200, 238)' };
-const DE_PASO = { alcance: 'de las personas', impresiones: 'de las veces', clics: 'de los que hicieron clic', leads: 'de los leads' };
-const HIZO = { clics: 'hizo clic', leads: 'escribió o dejó sus datos', ventas: 'compró' };
+const TONO_PASO = { alcance: 'rgb(62, 100, 168)', impresiones: 'rgb(62, 100, 168)', clics: 'rgb(94, 135, 201)', leads: 'rgb(130, 166, 222)' };
+const DE_PASO = { alcance: 'de las personas', impresiones: 'de las veces', clics: 'de los que hicieron clic' };
+const HIZO = { clics: 'hizo clic', leads: 'escribió o dejó sus datos' };
 const fmtTasa = (t) => `${t.toLocaleString('es-HN', { maximumFractionDigits: t < 1 ? 2 : 1 })} %`;
 const sinMovimiento = () => typeof window !== 'undefined' && !!window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// Qué es cada paso, de un vistazo: personas, vistas, un clic, un mensaje. Con
+// el trazo de los íconos de la app (Icon) y el tono del paso.
+const TRAZO_PASO = {
+  alcance: <><circle cx="9" cy="8" r="3.5" /><path d="M2 20c0-3.9 3.1-7 7-7s7 3.1 7 7M16 4.5a3.5 3.5 0 0 1 0 7M18 13.5c2.4.9 4 3.2 4 6.5" /></>,
+  impresiones: <><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" /><circle cx="12" cy="12" r="3" /></>,
+  clics: <path d="M5 3l14 7.5-6.5 2L10 19 5 3z" />,
+  leads: <path d="M4 5h16v11H9l-5 4V5z" />,
+};
+function IconoPaso({ id }) {
+  return (
+    <svg className="rs-emb-icono" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
+      strokeLinecap="square" strokeLinejoin="miter" aria-hidden="true" focusable="false" style={{ color: TONO_PASO[id] }}>
+      {TRAZO_PASO[id]}
+    </svg>
+  );
+}
 
 // Una cifra que cuenta hasta su valor al aparecer y, si cambia (se corrige un
 // campo), desde la que mostraba: se ve qué cambió.
@@ -353,24 +377,20 @@ function CifraContada({ valor, retraso = 0 }) {
 
 // El contorno del cuerno en un lienzo de 1000 × 100 que se estira al ancho
 // del panel: plano hasta el primer paso, curvas suaves entre pasos y plano
-// después del último (o hasta el último, si después viene el paso vacío).
-// Las puntas, redondeadas (el lienzo es más ancho que alto: la curva va el
-// doble de larga en x para que se vea redonda).
-function caminoCuerno(alturas, n, hasta) {
+// después del último. Las puntas, redondeadas (el lienzo es más ancho que
+// alto: la curva va el doble de larga en x para que se vea redonda).
+function caminoCuerno(alturas, n) {
   const r = (v) => Math.round(v * 100) / 100;
   const x = (i) => ((i + 0.5) / n) * 1000;
   const arriba = (h) => r(50 - 50 * h), abajo = (h) => r(50 + 50 * h);
   const k = alturas.length;
   const ry0 = Math.min(6, 40 * alturas[0]), ryN = Math.min(6, 40 * alturas[k - 1]);
-  const punta = hasta >= 1000;
   let d = `M0,${r(arriba(alturas[0]) + ry0)} Q0,${arriba(alturas[0])} ${r(2 * ry0)},${arriba(alturas[0])} L${r(x(0))},${arriba(alturas[0])}`;
   for (let i = 0; i < k - 1; i++) {
     const a = x(i), b = x(i + 1), m = (b - a) / 2;
     d += ` C${r(a + m)},${arriba(alturas[i])} ${r(b - m)},${arriba(alturas[i + 1])} ${r(b)},${arriba(alturas[i + 1])}`;
   }
-  d += punta
-    ? ` L${r(hasta - 2 * ryN)},${arriba(alturas[k - 1])} Q${r(hasta)},${arriba(alturas[k - 1])} ${r(hasta)},${r(arriba(alturas[k - 1]) + ryN)} L${r(hasta)},${r(abajo(alturas[k - 1]) - ryN)} Q${r(hasta)},${abajo(alturas[k - 1])} ${r(hasta - 2 * ryN)},${abajo(alturas[k - 1])}`
-    : ` L${r(hasta)},${arriba(alturas[k - 1])} L${r(hasta)},${abajo(alturas[k - 1])}`;
+  d += ` L${r(1000 - 2 * ryN)},${arriba(alturas[k - 1])} Q1000,${arriba(alturas[k - 1])} 1000,${r(arriba(alturas[k - 1]) + ryN)} L1000,${r(abajo(alturas[k - 1]) - ryN)} Q1000,${abajo(alturas[k - 1])} ${r(1000 - 2 * ryN)},${abajo(alturas[k - 1])}`;
   d += ` L${r(x(k - 1))},${abajo(alturas[k - 1])}`;
   for (let i = k - 1; i > 0; i--) {
     const a = x(i), b = x(i - 1), m = (a - b) / 2;
@@ -378,29 +398,106 @@ function caminoCuerno(alturas, n, hasta) {
   }
   return `${d} L${r(2 * ry0)},${abajo(alturas[0])} Q0,${abajo(alturas[0])} 0,${r(abajo(alturas[0]) - ry0)} Z`;
 }
-function bordesVacios(h1, h2, n, i) {
-  const r = (v) => Math.round(v * 100) / 100;
-  const a = ((i + 0.5) / n) * 1000, b = ((i + 1.5) / n) * 1000, m = (b - a) / 2;
-  const borde = (s) => `M${r(a)},${r(50 + s * 50 * h1)} C${r(a + m)},${r(50 + s * 50 * h1)} ${r(b - m)},${r(50 + s * 50 * h2)} ${r(b)},${r(50 + s * 50 * h2)}`;
-  return `${borde(-1)} ${borde(1)}`;
+
+// Mil puntos en 50 × 20. Los que se encienden salen de una secuencia que
+// reparte parejo sin verse en fila (R2 de Roberts, con un leve corrimiento):
+// siempre los mismos lugares, y los primeros quedan repartidos por todo el
+// cuadro. Los de un paso son los primeros de la secuencia y los del paso
+// anterior los incluyen: los que escribieron están entre los que hicieron clic.
+const MIL_COLS = 50, MIL_FILAS = 20, MIL_PASO = 6;
+let ordenMilHecho = null;
+function ordenMil() {
+  if (ordenMilHecho) return ordenMilHecho;
+  const total = MIL_COLS * MIL_FILAS, usado = new Uint8Array(total), out = [];
+  const ruido = (n, s) => { const x = Math.sin(n * 127.1 + s * 311.7) * 43758.5453; return x - Math.floor(x); };
+  for (let n = 0; out.length < total && n < 60000; n++) {
+    const c = Math.floor(((0.5 + 0.7548776662466927 * n) % 1) * MIL_COLS + (ruido(n, 1) - 0.5) * 2);
+    const f = Math.floor(((0.5 + 0.5698402909980532 * n) % 1) * MIL_FILAS + (ruido(n, 2) - 0.5) * 1.4);
+    if (c < 0 || c >= MIL_COLS || f < 0 || f >= MIL_FILAS || usado[f * MIL_COLS + c]) continue;
+    usado[f * MIL_COLS + c] = 1;
+    out.push(f * MIL_COLS + c);
+  }
+  for (let i = 0; i < total; i++) if (!usado[i]) out.push(i);
+  ordenMilHecho = out;
+  return out;
+}
+// Escritas tal cual: el armado borra el CSS de las clases que no aparecen en el código.
+const CLASE_LUZ = { clics: 'rs-mil-luz rs-mil-luz--clics', leads: 'rs-mil-luz rs-mil-luz--leads' };
+const CLASE_FOCO_MIL = { alcance: 'rs-mil foco-base', impresiones: 'rs-mil foco-base', clics: 'rs-mil foco-clics', leads: 'rs-mil foco-leads' };
+
+function LecturaMil({ pasos, foco, desde, fijar }) {
+  const base = pasos[0];
+  const siguen = pasos.slice(1).filter(p => p.mil !== null && p.mil <= 1000);
+  const ultimo = siguen[siguen.length - 1];
+  if (!PASO_EMBUDO[base.id].mil || !ultimo || Math.round(ultimo.mil) < 1) return null;
+  const orden = ordenMil();
+  // Cada paso, una capa sobre la anterior: primero se encienden los que hicieron
+  // clic y después, entre ellos, los que escribieron.
+  let t = desde;
+  const capas = siguen.map(p => {
+    const k = Math.round(p.mil);
+    const cada = Math.min(45, 650 / k);
+    const capa = { id: p.id, k, desde: t, cada, puntos: orden.slice(0, k) };
+    t += Math.round(k * cada) + 160;
+    return capa;
+  });
+  const dicho = (p) => { const k = Math.round(p.mil); return `${fmtN(k)} ${k === 1 ? HIZO[p.id] : PASO_EMBUDO[p.id].l}`; };
+  // Al señalar un paso de arriba, su fila queda y las otras se apagan (el primero no tiene fila: se aviva el fondo).
+  const focoFila = foco && foco !== base.id ? foco : null;
+  return (
+    <div className={`rs-mil-caja${focoFila ? ' hay-foco' : ''}`}>
+      <figure className="rs-mil-figura">
+        <svg className={(foco && CLASE_FOCO_MIL[foco]) || 'rs-mil'} viewBox={`0 0 ${MIL_COLS * MIL_PASO} ${MIL_FILAS * MIL_PASO}`} aria-hidden="true" focusable="false">
+          <defs>
+            <pattern id="rs-mil-punto" width={MIL_PASO} height={MIL_PASO} patternUnits="userSpaceOnUse">
+              <circle cx={MIL_PASO / 2} cy={MIL_PASO / 2} r="1.2" fill={TONO_PASO[base.id]} />
+            </pattern>
+          </defs>
+          <rect className="rs-mil-fondo" width={MIL_COLS * MIL_PASO} height={MIL_FILAS * MIL_PASO} fill="url(#rs-mil-punto)" />
+          {capas.map(c => c.puntos.map((pos, i) => (
+            <circle key={`${c.id}-${pos}`} className={CLASE_LUZ[c.id]} fill={TONO_PASO[c.id]} r={c.id === ultimo.id ? 2.7 : 2.1}
+              cx={(pos % MIL_COLS) * MIL_PASO + MIL_PASO / 2} cy={Math.floor(pos / MIL_COLS) * MIL_PASO + MIL_PASO / 2}
+              style={{ animationDelay: `${fijar(`luz-${c.id}-${pos}`, Math.round(c.desde + i * c.cada), Math.round(i * Math.min(c.cada, 12)))}ms` }} />
+          )))}
+        </svg>
+        <figcaption>{PASO_EMBUDO[base.id].punto}</figcaption>
+      </figure>
+      <div className="rs-mil-texto">
+        <p className="rs-mil-intro" aria-hidden="true">{PASO_EMBUDO[base.id].mil}</p>
+        {capas.map(c => (
+          <div key={c.id} className={`rs-mil-fila${focoFila === c.id ? ' es-foco' : ''}`} aria-hidden="true">
+            <i style={{ background: TONO_PASO[c.id] }} />
+            <b><CifraContada valor={c.k} retraso={c.desde} /></b>
+            <span>{c.k === 1 ? HIZO[c.id] : PASO_EMBUDO[c.id].l}</span>
+          </div>
+        ))}
+        <p className="rs-oculto">{`${PASO_EMBUDO[base.id].mil}, ${siguen.map(dicho).join(' y ')}.`}</p>
+      </div>
+    </div>
+  );
 }
 
 const LLENADO_MS = 1100;
-function PanelEmbudo({ e, moneda, aprox, onVentas }) {
+function PanelEmbudo({ e, moneda, aprox }) {
   const [foco, setFoco] = useState(null);
-  // El llenado escalonado es solo al entrar: un paso que aparece después (se
-  // cargaron las ventas) entra enseguida.
-  const nacio = useRef(Date.now());
+  // El llenado escalonado es solo al aparecer el embudo (al entrar o con el
+  // primer dato del mes): un paso que aparece después entra enseguida.
+  // Cada pieza guarda la espera con la que apareció: si la página se vuelve a
+  // dibujar a mitad del llenado (termina el destello de un campo), no se corre.
+  const nacio = useRef(null);
+  const esperas = useRef({});
   if (!e.pasos.length) return null;
+  if (nacio.current === null) nacio.current = Date.now();
   const pasos = e.pasos;
-  const falta = e.faltaVentas;
-  const n = pasos.length + (falta ? 1 : 0);
+  const n = pasos.length;
   const tope = Math.cbrt(Math.max(1, ...pasos.map(p => p.valor)));
   const alturas = pasos.map(p => Math.max(0.08, Math.cbrt(Math.max(0, p.valor)) / tope));
-  const hVacio = Math.max(0.08, alturas[alturas.length - 1] * 0.45);
   const llenando = Date.now() - nacio.current < LLENADO_MS + 400;
   const llega = (x) => (llenando ? Math.round(120 + LLENADO_MS * (x / n)) : 0);
-  const unidad = moneda === 'HNL' ? 'lempira' : 'dólar';
+  const fijar = (clave, ms, tarde = 0) => {
+    if (esperas.current[clave] === undefined) esperas.current[clave] = llenando ? ms : tarde;
+    return esperas.current[clave];
+  };
   const nombre = (p) => `${PASO_EMBUDO[p.id].l}${p.id === 'alcance' && aprox ? ' (aprox.)' : ''}`;
   // Lo que se lee con lector de pantalla (y lo que dice el paso al pasarle el mouse).
   const frase = (p, i) => {
@@ -420,27 +517,26 @@ function PanelEmbudo({ e, moneda, aprox, onVentas }) {
         {e.inversion > 0 && <div className="rs-emb-pauta">con <b className="mono">{fmtPlata(moneda, e.inversion)}</b> de pauta</div>}
       </div>
       <div className="panel-body">
-        <div className={`rs-emb${foco !== null ? ' hay-foco' : ''}`} style={{ '--n': n }} role="list" aria-label="Embudo del mes, de la pauta a la venta">
+        <div className={`rs-emb${foco !== null ? ' hay-foco' : ''}`} style={{ '--n': n }} role="list" aria-label="Embudo del mes">
           <svg className="rs-cuerno" viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true" focusable="false">
             <defs>
               <linearGradient id="rs-cuerno-tono" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="1000" y2="0">
                 {pasos.map((p, i) => <stop key={p.id} offset={((i + 0.5) / n).toFixed(4)} stopColor={TONO_PASO[p.id]} />)}
               </linearGradient>
             </defs>
-            <path className="rs-cuerno-forma" d={caminoCuerno(alturas, n, falta ? ((pasos.length - 0.5) / n) * 1000 : 1000)} fill="url(#rs-cuerno-tono)" />
-            {falta && <path className="rs-cuerno-vacio" d={bordesVacios(alturas[alturas.length - 1], hVacio, n, pasos.length - 1)} />}
+            <path className="rs-cuerno-forma" d={caminoCuerno(alturas, n)} fill="url(#rs-cuerno-tono)" />
           </svg>
           {pasos.map((p, i) => (
             <React.Fragment key={p.id}>
               <div className={clase('rs-emb-arriba', i)} style={{ gridColumn: i + 1 }} aria-hidden="true">
                 <b className="rs-emb-num"><CifraContada valor={p.valor} retraso={llega(i + 0.5)} /></b>
-                <span className="rs-emb-que">{nombre(p)}</span>
+                <span className="rs-emb-que"><IconoPaso id={p.id} />{nombre(p)}</span>
               </div>
               <i className={clase('rs-emb-paso', i)} aria-hidden="true"
-                style={{ gridColumn: i + 1, '--h': alturas[i], '--c': TONO_PASO[p.id], animationDelay: `${llega(i + 0.5)}ms` }} />
+                style={{ gridColumn: i + 1, '--h': alturas[i], '--c': TONO_PASO[p.id], animationDelay: `${fijar(`paso-${p.id}`, llega(i + 0.5))}ms` }} />
               {i > 0 && p.tasa !== null && (
                 <span className="rs-emb-tasa" aria-hidden="true" title={`${fmtTasa(p.tasa)} ${DE_PASO[pasos[i - 1].id]} ${HIZO[p.id]}`}
-                  style={{ gridColumn: `${i} / span 2`, animationDelay: `${llega(i) + 120}ms` }}>{fmtTasa(p.tasa)}</span>
+                  style={{ gridColumn: `${i} / span 2`, animationDelay: `${fijar(`tasa-${p.id}`, llega(i) + 120)}ms` }}>{fmtTasa(p.tasa)}</span>
               )}
               <div className={clase('rs-emb-abajo', i)} style={{ gridColumn: i + 1 }} aria-hidden="true">
                 <b className="mono">{p.costo !== null ? fmtPlata(moneda, p.costo) : '—'}</b>
@@ -451,38 +547,8 @@ function PanelEmbudo({ e, moneda, aprox, onVentas }) {
               </div>
             </React.Fragment>
           ))}
-          {falta && (
-            <>
-              <div className="rs-emb-arriba rs-emb--vacio" style={{ gridColumn: n }} aria-hidden="true">
-                <b className="rs-emb-num">—</b>
-                <span className="rs-emb-que">compraron</span>
-              </div>
-              <i className="rs-emb-paso rs-emb-paso--vacio" aria-hidden="true" style={{ gridColumn: n, '--h': hVacio, animationDelay: `${llega(n - 0.5)}ms` }} />
-              <div className="rs-emb-abajo rs-emb--vacio" style={{ gridColumn: n }} aria-hidden="true">
-                <b>sin cargar</b>
-                <small>por venta</small>
-              </div>
-              <div className="rs-emb-toque" role="listitem" style={{ gridColumn: n }}>
-                <span className="rs-oculto">Ventas: sin cargar.</span>
-              </div>
-            </>
-          )}
         </div>
-        {falta ? (
-          <div className="rs-emb-pie">
-            <span>¿Cuántas ventas cerró el cliente este mes? Con ese dato sale el costo por venta y cuánto vuelve por cada {unidad} de pauta.</span>
-            <button className="btn sm" onClick={onVentas}>Cargar ventas</button>
-          </div>
-        ) : e.retorno !== null ? (
-          <div className="rs-emb-pie rs-emb-pie--ok">
-            <span>Vendió <b className="mono">{fmtPlata(moneda, e.monto)}</b>: cada {unidad} de pauta trajo <b className="mono">{fmtPlata(moneda, e.retorno)}</b> en ventas.</span>
-          </div>
-        ) : (
-          <div className="rs-emb-pie">
-            <span>Con el monto vendido sale cuánto vuelve por cada {unidad} de pauta.</span>
-            <button className="btn sm" onClick={onVentas}>Cargar monto</button>
-          </div>
-        )}
+        <LecturaMil pasos={pasos} foco={foco !== null ? pasos[foco].id : null} desde={llenando ? LLENADO_MS : 0} fijar={fijar} />
       </div>
     </div>
   );
@@ -822,17 +888,8 @@ function ResultadosRedes({ clientes, clienteInicial = '', onVolver }) {
       return { ...b, redes: { ...b.redes, [redId]: { ...antes, [campo]: valor, ...moneda } } };
     });
   };
-  const setVenta = (campo, valor) => {
-    cambiado.current = true; aMano.current = true;
-    setBorrador(b => ({ ...b, ventas: { ...(b.ventas || {}), [campo]: valor } }));
-  };
-  // Desde el embudo: abre la carga en la pestaña Ventas.
-  const abrirVentas = () => {
-    setCargaAbierta(true); setRed('ventas');
-    setTimeout(() => { const el = document.querySelector('.rs-carga'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 60);
-  };
   // Carga en palabras: lo que se escribe pasa al formulario para revisarlo; no se guarda solo.
-  const lectura = frase.trim() ? R.leerTexto(frase, { red: red === 'ventas' ? 'meta_ads' : red }) : null;
+  const lectura = frase.trim() ? R.leerTexto(frase, { red }) : null;
   const usarFrase = () => {
     if (!lectura || !lectura.entendido.length) return;
     cambiado.current = true; aMano.current = true;
@@ -843,7 +900,7 @@ function ResultadosRedes({ clientes, clienteInicial = '', onVolver }) {
         if (nuevo.inversion !== undefined && !nuevo.moneda && esRedPauta(id)) nuevo.moneda = monedaUsual;
         redes[id] = nuevo;
       });
-      return { ...b, redes, ventas: { ...(b.ventas || {}), ...lectura.ventas } };
+      return { ...b, redes };
     });
     const n = lectura.entendido.length;
     setRed(lectura.entendido[0].red);
@@ -922,16 +979,16 @@ function ResultadosRedes({ clientes, clienteInicial = '', onVolver }) {
   };
 
   const ultimaFuente = (actual && actual.fuentes && actual.fuentes.length) ? actual.fuentes[actual.fuentes.length - 1] : null;
-  // Pestañas de la carga: cada red y, al final, las ventas del cliente.
-  const PESTANAS = [...R.REDES.map(x => ({ id: x.id, label: x.label })), { id: 'ventas', label: 'Ventas' }];
+  // Pestañas de la carga: una por red. Las ventas del cliente no se cargan (Axioma no las lleva).
+  const PESTANAS = R.REDES.map(x => ({ id: x.id, label: x.label }));
   const redDef = R.REDES.find(x => x.id === red) || null;
   const valorRed = (redDef && borrador.redes[red]) || {};
   const conDatos = (id) => {
-    const o = id === 'ventas' ? borrador.ventas : borrador.redes[id];
+    const o = borrador.redes[id];
     return !!o && Object.keys(o).some(k => k !== 'moneda' && o[k] !== '' && o[k] !== undefined && o[k] !== null);
   };
-  const nombreCampo = (campo) => (R.METRICAS[campo] ? R.METRICAS[campo].label : (R.VENTAS.find(v => v.id === campo) || {}).label || campo);
-  const nombreRed = (id) => (id === 'ventas' ? 'Ventas' : (R.REDES.find(x => x.id === id) || {}).label || id);
+  const nombreCampo = (campo) => (R.METRICAS[campo] ? R.METRICAS[campo].label : campo);
+  const nombreRed = (id) => (R.REDES.find(x => x.id === id) || {}).label || id;
   // Lo que no se entiende no se descarta callado: se avisa antes de guardar.
   const noSeEntiende = () => {
     const out = [];
@@ -939,7 +996,6 @@ function ResultadosRedes({ clientes, clienteInicial = '', onVolver }) {
       if (k !== 'moneda' && typeof o[k] === 'string' && o[k].trim() && R.numero(o[k]) === null) out.push(`«${o[k].trim()}» en ${nombreCampo(k)}${donde ? ` (${donde})` : ''}`);
     });
     Object.keys(borrador.redes || {}).forEach(id => revisar(borrador.redes[id], nombreRed(id)));
-    revisar(borrador.ventas, '');
     return out;
   };
   const cuandoCargo = (f) => {
@@ -1045,7 +1101,7 @@ function ResultadosRedes({ clientes, clienteInicial = '', onVolver }) {
           </div>
 
           <div className={campFino.filas.length > 0 ? 'rs-dos rs-dos--parejo' : 'rs-uno'}>
-            <PanelEmbudo key={`${clienteId}-${mes}`} e={emb} moneda={monedaPauta} aprox={(vista.anuncios || []).length > 1} onVentas={abrirVentas} />
+            <PanelEmbudo key={`${clienteId}-${mes}`} e={emb} moneda={monedaPauta} aprox={(vista.anuncios || []).length > 1} />
             {campFino.filas.length > 0 && <PanelRanking rk={rk} moneda={monedaPauta} nivel={fino} promedio={campFino.promedio} />}
           </div>
 
@@ -1161,7 +1217,7 @@ function ResultadosRedes({ clientes, clienteInicial = '', onVolver }) {
               <div className="rs-escrito">
                 <EspejoEscrito texto={frase} marcas={lectura ? lectura.marcas : []} foco={focoLect} />
                 <textarea id="rs-escrito" ref={escritoRef} rows="3" value={frase} spellCheck={false} onChange={e => setFrase(e.target.value)}
-                  placeholder="Invertimos L 12 mil y llegaron 950 mensajes; alcance 85 mil. Instagram: 300 seguidores nuevos. Vendimos 12 por L 450 mil." />
+                  placeholder="Invertimos L 12 mil y llegaron 950 mensajes; alcance 85 mil. Instagram: 300 seguidores nuevos y 12 mil reproducciones." />
               </div>
             </div>
             <div className="rs-escribir-col">
@@ -1179,7 +1235,7 @@ function ResultadosRedes({ clientes, clienteInicial = '', onVolver }) {
                             onMouseEnter={() => setFocoLect({ red: x.red, campo: x.campo })} onMouseLeave={() => setFocoLect(null)}>
                             <i aria-hidden="true" />
                             <span>{nombreCampo(x.campo)}</span>
-                            <b key={x.valor} className="mono">{x.campo === 'inversion' || x.campo === 'monto' ? fmtPlata(x.moneda || (borrador.redes[x.red] || {}).moneda || monedaPauta, x.valor) : fmtN(x.valor)}</b>
+                            <b key={x.valor} className="mono">{x.campo === 'inversion' ? fmtPlata(x.moneda || (borrador.redes[x.red] || {}).moneda || monedaPauta, x.valor) : fmtN(x.valor)}</b>
                           </div>
                         ))}
                       </div>
@@ -1201,7 +1257,6 @@ function ResultadosRedes({ clientes, clienteInicial = '', onVolver }) {
               </button>
             ))}
           </div>
-          {red === 'ventas' && <div className="rs-campos-ayuda">Lo que reporta el cliente. Con esto el embudo muestra el costo por venta y cuánto vuelve por cada {monedaPauta === 'HNL' ? 'lempira' : 'dólar'} de pauta.</div>}
           <div className="resultados-campos">
             {redDef && redDef.pauta && (
               <label className="field"><span>Moneda</span>
@@ -1210,15 +1265,15 @@ function ResultadosRedes({ clientes, clienteInicial = '', onVolver }) {
                 </select>
               </label>
             )}
-            {(redDef ? redDef.campos.map(c => ({ id: c, label: R.METRICAS[c].label, ayuda: R.METRICAS[c].ayuda })) : R.VENTAS).map(c => {
-              const crudo = redDef ? valorRed[c.id] : (borrador.ventas || {})[c.id];
-              const plata = c.id === 'inversion' || c.id === 'monto';
+            {(redDef ? redDef.campos : []).map(id => ({ id, label: R.METRICAS[id].label, ayuda: R.METRICAS[id].ayuda })).map(c => {
+              const crudo = valorRed[c.id];
+              const plata = c.id === 'inversion';
               const leido = leidoDe(crudo, plata);
               return (
-                <label key={c.id} className={`field${recien && recien.has(`${redDef ? red : 'ventas'}.${c.id}`) ? ' rs-campo--recien' : ''}`} title={c.ayuda}>
+                <label key={c.id} className={`field${recien && recien.has(`${red}.${c.id}`) ? ' rs-campo--recien' : ''}`} title={c.ayuda}>
                   <span>{c.label}</span>
-                  <input className="input mono" placeholder="—" value={crudo ?? ''} onChange={e => (redDef ? setCampo(red, c.id, e.target.value) : setVenta(c.id, e.target.value))} />
-                  {leido && <small className={`rs-leido${leido.mal ? ' rs-leido--mal' : ''}`}>{leido.mal ? 'no lo entiendo' : `= ${plata ? fmtPlata(redDef ? (valorRed.moneda || monedaUsual) : monedaPauta, leido.n) : fmtN(leido.n)}`}</small>}
+                  <input className="input mono" placeholder="—" value={crudo ?? ''} onChange={e => setCampo(red, c.id, e.target.value)} />
+                  {leido && <small className={`rs-leido${leido.mal ? ' rs-leido--mal' : ''}`}>{leido.mal ? 'no lo entiendo' : `= ${plata ? fmtPlata(valorRed.moneda || monedaUsual, leido.n) : fmtN(leido.n)}`}</small>}
                 </label>
               );
             })}

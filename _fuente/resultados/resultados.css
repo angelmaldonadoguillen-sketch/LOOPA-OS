@@ -112,10 +112,11 @@
 
 /* ── 4. Embudo del mes (2026-12-13) ───────────────────────────── */
 /* El mismo para cualquier negocio: reemplaza al panel de tiendas. Rediseñado
-   el mismo día: un cuerno que se angosta de la pauta a la venta, con una
-   compuerta por paso (ver PanelEmbudo). Es lo único con color del panel: un
-   azul que se aclara hacia las ventas. Grilla de N columnas: arriba cuántos,
-   al medio el cuerno, abajo lo que costó cada uno. */
+   el mismo día: un cuerno que se angosta de las personas alcanzadas a las que
+   escribieron, con una compuerta y un ícono por paso (ver PanelEmbudo). Es lo
+   único con color del panel: un azul que se aclara hacia el final. Grilla de N
+   columnas: arriba cuántos, al medio el cuerno, abajo lo que costó cada uno.
+   Debajo, la lectura en mil puntos. Sin ventas: Axioma no las carga. */
 .rs-uno { margin-bottom: 16px; }
 .rs-embudo .panel-head { flex-wrap: wrap; justify-content: space-between; }
 .rs-emb-pauta { color: var(--muted); font-size: 12.5px; }
@@ -127,7 +128,6 @@
 }
 .rs-cuerno { grid-column: 1 / -1; grid-row: 2; width: 100%; height: 100%; overflow: visible; animation: rs-llenar 1.1s cubic-bezier(.65, 0, .35, 1) .12s both; }
 .rs-cuerno-forma { fill-opacity: .38; }
-.rs-cuerno-vacio { fill: none; stroke: rgba(255, 255, 255, .26); stroke-width: 1.5; stroke-dasharray: 3 5; stroke-linecap: round; vector-effect: non-scaling-stroke; }
 @keyframes rs-llenar { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
 /* La compuerta de cada paso: su alto es el del cuerno en ese punto. */
 .rs-emb-paso {
@@ -137,7 +137,6 @@
   transition: height .5s cubic-bezier(.2, .8, .2, 1), width .18s ease, opacity .18s ease;
   animation: rs-compuerta .55s cubic-bezier(.34, 1.56, .64, 1) both;
 }
-.rs-emb-paso--vacio { background: rgba(255, 255, 255, .14); box-shadow: none; }
 @keyframes rs-compuerta { from { opacity: 0; transform: scaleY(.15); } }
 /* Cuántos siguieron de un paso al otro: sobre el cuerno, entre las dos compuertas. */
 .rs-emb-tasa {
@@ -156,22 +155,39 @@
 /* Dígitos parejos: la cifra cuenta al entrar y no baila mientras cuenta. */
 .rs-emb-num { color: var(--text); font-size: 26px; font-weight: 600; letter-spacing: -.02em; line-height: 1.1; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .rs-emb-que { color: var(--muted); font-size: 12.5px; line-height: 1.35; }
+.rs-emb-icono { display: inline-block; flex: none; margin-right: 6px; vertical-align: -3px; }
 .rs-emb-abajo b { color: var(--text); font-size: 14px; font-weight: 600; white-space: nowrap; }
 .rs-emb-abajo small { color: var(--muted); font-size: 11.5px; line-height: 1.35; }
-.rs-emb--vacio .rs-emb-num, .rs-emb--vacio b { color: var(--dim); font-weight: 500; }
 /* Cada columna se puede señalar (mouse o teclado): las demás se apagan. */
 .rs-emb-toque { grid-row: 1 / 4; z-index: 2; margin: -6px 0; border-radius: 12px; outline: none; }
 .rs-emb-toque:focus-visible { box-shadow: inset 0 0 0 2px rgba(255, 255, 255, .55); }
 .rs-emb.hay-foco .rs-emb-arriba:not(.es-foco), .rs-emb.hay-foco .rs-emb-abajo:not(.es-foco),
 .rs-emb.hay-foco .rs-emb-paso:not(.es-foco) { opacity: .38; }
 .rs-emb-paso.es-foco { width: 9px; }
-.rs-emb-pie {
-  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; margin-top: 22px;
-  padding: 12px 14px; border-radius: 12px; background: rgba(255, 255, 255, .035); color: var(--muted); font-size: 13px; line-height: 1.5;
+/* La lectura en mil puntos: mil personas del primer paso, una por punto, y
+   se encienden las que siguieron (los que escribieron, sobre los que hicieron
+   clic). El fondo lleva el tono del primer paso; cada encendido, el del suyo:
+   el mismo azul que el cuerno. Al señalar un paso arriba se ven los suyos. */
+.rs-mil-caja {
+  display: grid; grid-template-columns: minmax(0, 340px) minmax(0, 1fr); align-items: center; gap: 16px 30px;
+  margin-top: 24px; padding: 18px 22px; border-radius: 14px; background: rgba(255, 255, 255, .03);
 }
-.rs-emb-pie span { flex: 1 1 240px; }
-.rs-emb-pie b { color: var(--text); font-weight: 600; }
-.rs-emb-pie--ok { background: rgba(175, 200, 238, .08); color: var(--text); font-size: 14px; }
+.rs-mil-figura { display: flex; flex-direction: column; gap: 8px; margin: 0; min-width: 0; }
+.rs-mil { display: block; width: 100%; height: auto; overflow: visible; }
+.rs-mil-fondo { opacity: .55; transition: opacity .2s ease; }
+.rs-mil-luz { transform-box: fill-box; transform-origin: center; transition: opacity .2s ease; animation: rs-mil-prende .5s cubic-bezier(.34, 1.56, .64, 1) both; }
+@keyframes rs-mil-prende { from { transform: scale(0); } }
+.rs-mil.foco-base .rs-mil-fondo { opacity: .95; }
+.rs-mil.foco-clics .rs-mil-luz--leads { opacity: 0; }
+.rs-mil.foco-leads .rs-mil-luz--clics { opacity: .2; }
+.rs-mil-figura figcaption { color: var(--dim); font-size: 11.5px; }
+.rs-mil-texto { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.rs-mil-intro { margin: 0; color: var(--muted); font-size: 13.5px; line-height: 1.45; }
+.rs-mil-fila { display: flex; align-items: center; gap: 10px; transition: opacity .18s ease; }
+.rs-mil-caja.hay-foco .rs-mil-fila:not(.es-foco) { opacity: .38; }
+.rs-mil-fila i { flex: none; width: 9px; height: 9px; border-radius: 999px; }
+.rs-mil-fila b { min-width: 1.25em; color: var(--text); font-size: 30px; font-weight: 600; letter-spacing: -.025em; line-height: 1; text-align: right; font-variant-numeric: tabular-nums; }
+.rs-mil-fila span { color: var(--text); font-size: 14px; line-height: 1.35; }
 /* Según el ancho del panel (solo, al lado de «Mejores y peores» o en el celular). */
 .rs-embudo .panel-body { container-type: inline-size; }
 @container (max-width: 560px) {
@@ -182,6 +198,9 @@
   .rs-emb-abajo b { font-size: 13px; }
   .rs-emb-abajo small { font-size: 11px; }
   .rs-emb-tasa { padding: 1px 6px; font-size: 11.5px; }
+  .rs-mil-caja { grid-template-columns: minmax(0, 1fr); margin-top: 20px; padding: 16px; }
+  .rs-mil-figura { max-width: 400px; }
+  .rs-mil-fila b { font-size: 26px; }
 }
 @container (max-width: 380px) {
   .rs-emb { grid-template-rows: auto 108px auto; }
@@ -303,7 +322,6 @@
 @keyframes rs-entra-fila { from { opacity: 0; transform: translateX(-6px); } }
 @keyframes rs-valor-nuevo { from { color: rgb(175, 200, 238); } }
 .rs-campos-tit { margin: 0 0 10px; font-size: 12px; font-weight: 500; color: var(--muted); }
-.rs-campos-ayuda { margin: -6px 0 14px; color: var(--muted); font-size: 13px; line-height: 1.5; }
 .rs-leido { margin-top: 4px; font-size: 11.5px; color: var(--muted); }
 .rs-leido--mal { color: var(--warn); }
 /* La pestaña con datos lleva un punto; si acaba de recibirlos, late. */
@@ -313,8 +331,8 @@
 .rs-campo--recien .input { animation: rs-destello 1.7s ease-out; }
 @keyframes rs-destello { 0%, 30% { background-color: rgba(130, 166, 222, .22); box-shadow: 0 0 0 1px rgba(130, 166, 222, .55); } }
 @media (prefers-reduced-motion: reduce) {
-  .rs-cuerno, .rs-emb-paso, .rs-emb-tasa, .rs-marca, .rs-lect-fila, .rs-lect-fila b, .rs-tab-dato, .rs-campo--recien .input { animation: none !important; }
-  .rs-emb-paso, .rs-marca { transition: none; }
+  .rs-cuerno, .rs-emb-paso, .rs-emb-tasa, .rs-mil-luz, .rs-marca, .rs-lect-fila, .rs-lect-fila b, .rs-tab-dato, .rs-campo--recien .input { animation: none !important; }
+  .rs-emb-paso, .rs-mil-fondo, .rs-mil-luz, .rs-marca { transition: none; }
 }
 .resultados-redes { flex-wrap: wrap; margin-bottom: 16px; }
 .resultados-campos { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
