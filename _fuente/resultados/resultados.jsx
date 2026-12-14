@@ -298,10 +298,18 @@ function ContraAnterior({ ca, s, moneda, mesAnt, mesNombre, ritmoTxt }) {
   );
 }
 
-// 4 · Embudo del mes: el mismo para cualquier negocio (2026-12-13). Cada paso
-// con cuántos, la tasa contra el anterior y lo que costó. La barra va en
-// escala logarítmica para que se vean todos los pasos (de 160 mil personas a
-// 50 ventas). Al pie, el dato que falta (las ventas) o lo que volvió.
+// 4 · Embudo del mes: el mismo para cualquier negocio (2026-12-13). El mismo
+// día, rediseñado («parece sacado de Claude… metele sazón»): el embudo es una
+// forma, un cuerno que se angosta de la pauta a la venta, y no una lista de
+// barras. Cada paso es una compuerta con su tono: un solo azul que se aclara
+// hacia las ventas (rampa ordinal validada contra la tarjeta oscura: un tono,
+// claridad que sube pareja, el extremo oscuro a 2.6:1). El color va con el
+// paso, no con su lugar: los leads son del mismo azul con o sin clics. El alto
+// va en raíz cúbica para que se vea la caída (de 85 mil personas a 40 ventas)
+// sin que el último paso desaparezca; lo exacto lo dicen los números. Al
+// entrar se llena de izquierda a derecha y las cifras cuentan hasta su valor:
+// la única animación del panel (nada con «reducir movimiento»). Sin ventas, el
+// último paso queda dibujado vacío: se ve lo que falta.
 const PASO_EMBUDO = {
   alcance: { l: 'personas alcanzadas', costo: 'por cada mil personas' },
   impresiones: { l: 'veces que se mostró', costo: 'por cada mil veces' },
@@ -309,38 +317,158 @@ const PASO_EMBUDO = {
   leads: { l: 'escribieron o dejaron sus datos', costo: 'por lead' },
   ventas: { l: 'compraron', costo: 'por venta' },
 };
+const TONO_PASO = { alcance: 'rgb(62, 100, 168)', impresiones: 'rgb(62, 100, 168)', clics: 'rgb(94, 135, 201)', leads: 'rgb(130, 166, 222)', ventas: 'rgb(175, 200, 238)' };
 const DE_PASO = { alcance: 'de las personas', impresiones: 'de las veces', clics: 'de los que hicieron clic', leads: 'de los leads' };
 const HIZO = { clics: 'hizo clic', leads: 'escribió o dejó sus datos', ventas: 'compró' };
 const fmtTasa = (t) => `${t.toLocaleString('es-HN', { maximumFractionDigits: t < 1 ? 2 : 1 })} %`;
+const sinMovimiento = () => typeof window !== 'undefined' && !!window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// Una cifra que cuenta hasta su valor al aparecer y, si cambia (se corrige un
+// campo), desde la que mostraba: se ve qué cambió.
+function CifraContada({ valor, retraso = 0 }) {
+  const quieto = sinMovimiento();
+  const [v, setV] = useState(quieto ? valor : 0);
+  const ultimo = useRef(quieto ? valor : 0);
+  const primera = useRef(true);
+  useEffect(() => {
+    const espera = primera.current ? retraso : 0;
+    primera.current = false;
+    if (sinMovimiento() || ultimo.current === valor) { ultimo.current = valor; setV(valor); return undefined; }
+    const ini = ultimo.current;
+    let raf = 0, t0 = 0;
+    const paso = (t) => {
+      const p = Math.min(1, Math.max(0, (t - t0) / 900));
+      const x = ini + (valor - ini) * (1 - Math.pow(1 - p, 3));
+      ultimo.current = x;
+      setV(x);
+      if (p < 1) raf = requestAnimationFrame(paso);
+    };
+    const reloj = setTimeout(() => { t0 = performance.now(); raf = requestAnimationFrame(paso); }, espera);
+    // Si el navegador no dibuja (pestaña de fondo, equipo lento), igual queda la cifra final.
+    const cierre = setTimeout(() => { cancelAnimationFrame(raf); ultimo.current = valor; setV(valor); }, espera + 1000);
+    return () => { clearTimeout(reloj); clearTimeout(cierre); cancelAnimationFrame(raf); };
+  }, [valor]);
+  return fmtN(Math.round(v));
+}
+
+// El contorno del cuerno en un lienzo de 1000 × 100 que se estira al ancho
+// del panel: plano hasta el primer paso, curvas suaves entre pasos y plano
+// después del último (o hasta el último, si después viene el paso vacío).
+// Las puntas, redondeadas (el lienzo es más ancho que alto: la curva va el
+// doble de larga en x para que se vea redonda).
+function caminoCuerno(alturas, n, hasta) {
+  const r = (v) => Math.round(v * 100) / 100;
+  const x = (i) => ((i + 0.5) / n) * 1000;
+  const arriba = (h) => r(50 - 50 * h), abajo = (h) => r(50 + 50 * h);
+  const k = alturas.length;
+  const ry0 = Math.min(6, 40 * alturas[0]), ryN = Math.min(6, 40 * alturas[k - 1]);
+  const punta = hasta >= 1000;
+  let d = `M0,${r(arriba(alturas[0]) + ry0)} Q0,${arriba(alturas[0])} ${r(2 * ry0)},${arriba(alturas[0])} L${r(x(0))},${arriba(alturas[0])}`;
+  for (let i = 0; i < k - 1; i++) {
+    const a = x(i), b = x(i + 1), m = (b - a) / 2;
+    d += ` C${r(a + m)},${arriba(alturas[i])} ${r(b - m)},${arriba(alturas[i + 1])} ${r(b)},${arriba(alturas[i + 1])}`;
+  }
+  d += punta
+    ? ` L${r(hasta - 2 * ryN)},${arriba(alturas[k - 1])} Q${r(hasta)},${arriba(alturas[k - 1])} ${r(hasta)},${r(arriba(alturas[k - 1]) + ryN)} L${r(hasta)},${r(abajo(alturas[k - 1]) - ryN)} Q${r(hasta)},${abajo(alturas[k - 1])} ${r(hasta - 2 * ryN)},${abajo(alturas[k - 1])}`
+    : ` L${r(hasta)},${arriba(alturas[k - 1])} L${r(hasta)},${abajo(alturas[k - 1])}`;
+  d += ` L${r(x(k - 1))},${abajo(alturas[k - 1])}`;
+  for (let i = k - 1; i > 0; i--) {
+    const a = x(i), b = x(i - 1), m = (a - b) / 2;
+    d += ` C${r(a - m)},${abajo(alturas[i])} ${r(b + m)},${abajo(alturas[i - 1])} ${r(b)},${abajo(alturas[i - 1])}`;
+  }
+  return `${d} L${r(2 * ry0)},${abajo(alturas[0])} Q0,${abajo(alturas[0])} 0,${r(abajo(alturas[0]) - ry0)} Z`;
+}
+function bordesVacios(h1, h2, n, i) {
+  const r = (v) => Math.round(v * 100) / 100;
+  const a = ((i + 0.5) / n) * 1000, b = ((i + 1.5) / n) * 1000, m = (b - a) / 2;
+  const borde = (s) => `M${r(a)},${r(50 + s * 50 * h1)} C${r(a + m)},${r(50 + s * 50 * h1)} ${r(b - m)},${r(50 + s * 50 * h2)} ${r(b)},${r(50 + s * 50 * h2)}`;
+  return `${borde(-1)} ${borde(1)}`;
+}
+
+const LLENADO_MS = 1100;
 function PanelEmbudo({ e, moneda, aprox, onVentas }) {
+  const [foco, setFoco] = useState(null);
+  // El llenado escalonado es solo al entrar: un paso que aparece después (se
+  // cargaron las ventas) entra enseguida.
+  const nacio = useRef(Date.now());
   if (!e.pasos.length) return null;
-  const tope = Math.log10(e.pasos[0].valor + 1);
+  const pasos = e.pasos;
+  const falta = e.faltaVentas;
+  const n = pasos.length + (falta ? 1 : 0);
+  const tope = Math.cbrt(Math.max(1, ...pasos.map(p => p.valor)));
+  const alturas = pasos.map(p => Math.max(0.08, Math.cbrt(Math.max(0, p.valor)) / tope));
+  const hVacio = Math.max(0.08, alturas[alturas.length - 1] * 0.45);
+  const llenando = Date.now() - nacio.current < LLENADO_MS + 400;
+  const llega = (x) => (llenando ? Math.round(120 + LLENADO_MS * (x / n)) : 0);
   const unidad = moneda === 'HNL' ? 'lempira' : 'dólar';
+  const nombre = (p) => `${PASO_EMBUDO[p.id].l}${p.id === 'alcance' && aprox ? ' (aprox.)' : ''}`;
+  // Lo que se lee con lector de pantalla (y lo que dice el paso al pasarle el mouse).
+  const frase = (p, i) => {
+    const ant = pasos[i - 1];
+    return [
+      `${fmtN(p.valor)} ${nombre(p)}`,
+      ant && p.tasa !== null ? `${fmtTasa(p.tasa)} ${DE_PASO[ant.id]} ${HIZO[p.id]}` : null,
+      p.costo !== null ? `${fmtPlata(moneda, p.costo)} ${PASO_EMBUDO[p.id].costo}` : null,
+    ].filter(Boolean).join('. ');
+  };
+  const clase = (base, i) => `${base}${foco === i ? ' es-foco' : ''}`;
+  const toque = (i) => ({ onMouseEnter: () => setFoco(i), onMouseLeave: () => setFoco(null), onFocus: () => setFoco(i), onBlur: () => setFoco(null) });
   return (
     <div className="panel crop rs-embudo">
-      <div className="panel-head"><div className="panel-title">Embudo del mes <span className="dim">· de la pauta a la venta</span></div></div>
+      <div className="panel-head">
+        <div className="panel-title">Embudo del mes</div>
+        {e.inversion > 0 && <div className="rs-emb-pauta">con <b className="mono">{fmtPlata(moneda, e.inversion)}</b> de pauta</div>}
+      </div>
       <div className="panel-body">
-        {e.pasos.map((p, i) => {
-          const def = PASO_EMBUDO[p.id];
-          const ant = e.pasos[i - 1];
-          const ancho = tope > 0 ? Math.max(4, Math.round((Math.log10(p.valor + 1) / tope) * 100)) : 4;
-          return (
-            <div key={p.id} className="rs-emb-paso">
-              {ant && p.tasa !== null && <div className="rs-emb-tasa">{fmtTasa(p.tasa)} {DE_PASO[ant.id]} {HIZO[p.id]}</div>}
-              <div className="rs-emb-fila">
-                <div>
-                  <div className="rs-emb-cifra"><b className="mono">{fmtN(p.valor)}</b><span>{def.l}{p.id === 'alcance' && aprox ? ' (aprox.)' : ''}</span></div>
-                  <div className="rs-emb-barra"><span style={{ width: `${ancho}%` }} /></div>
-                </div>
-                <div className="rs-emb-costo">
-                  <b className="mono">{p.costo !== null ? fmtPlata(moneda, p.costo) : '—'}</b>
-                  <small className="dim">{def.costo}</small>
-                </div>
+        <div className={`rs-emb${foco !== null ? ' hay-foco' : ''}`} style={{ '--n': n }} role="list" aria-label="Embudo del mes, de la pauta a la venta">
+          <svg className="rs-cuerno" viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+            <defs>
+              <linearGradient id="rs-cuerno-tono" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="1000" y2="0">
+                {pasos.map((p, i) => <stop key={p.id} offset={((i + 0.5) / n).toFixed(4)} stopColor={TONO_PASO[p.id]} />)}
+              </linearGradient>
+            </defs>
+            <path className="rs-cuerno-forma" d={caminoCuerno(alturas, n, falta ? ((pasos.length - 0.5) / n) * 1000 : 1000)} fill="url(#rs-cuerno-tono)" />
+            {falta && <path className="rs-cuerno-vacio" d={bordesVacios(alturas[alturas.length - 1], hVacio, n, pasos.length - 1)} />}
+          </svg>
+          {pasos.map((p, i) => (
+            <React.Fragment key={p.id}>
+              <div className={clase('rs-emb-arriba', i)} style={{ gridColumn: i + 1 }} aria-hidden="true">
+                <b className="rs-emb-num"><CifraContada valor={p.valor} retraso={llega(i + 0.5)} /></b>
+                <span className="rs-emb-que">{nombre(p)}</span>
               </div>
-            </div>
-          );
-        })}
-        {e.faltaVentas ? (
+              <i className={clase('rs-emb-paso', i)} aria-hidden="true"
+                style={{ gridColumn: i + 1, '--h': alturas[i], '--c': TONO_PASO[p.id], animationDelay: `${llega(i + 0.5)}ms` }} />
+              {i > 0 && p.tasa !== null && (
+                <span className="rs-emb-tasa" aria-hidden="true" title={`${fmtTasa(p.tasa)} ${DE_PASO[pasos[i - 1].id]} ${HIZO[p.id]}`}
+                  style={{ gridColumn: `${i} / span 2`, animationDelay: `${llega(i) + 120}ms` }}>{fmtTasa(p.tasa)}</span>
+              )}
+              <div className={clase('rs-emb-abajo', i)} style={{ gridColumn: i + 1 }} aria-hidden="true">
+                <b className="mono">{p.costo !== null ? fmtPlata(moneda, p.costo) : '—'}</b>
+                <small>{PASO_EMBUDO[p.id].costo}</small>
+              </div>
+              <div className="rs-emb-toque" role="listitem" tabIndex={0} style={{ gridColumn: i + 1 }} {...toque(i)}>
+                <span className="rs-oculto">{frase(p, i)}</span>
+              </div>
+            </React.Fragment>
+          ))}
+          {falta && (
+            <>
+              <div className="rs-emb-arriba rs-emb--vacio" style={{ gridColumn: n }} aria-hidden="true">
+                <b className="rs-emb-num">—</b>
+                <span className="rs-emb-que">compraron</span>
+              </div>
+              <i className="rs-emb-paso rs-emb-paso--vacio" aria-hidden="true" style={{ gridColumn: n, '--h': hVacio, animationDelay: `${llega(n - 0.5)}ms` }} />
+              <div className="rs-emb-abajo rs-emb--vacio" style={{ gridColumn: n }} aria-hidden="true">
+                <b>sin cargar</b>
+                <small>por venta</small>
+              </div>
+              <div className="rs-emb-toque" role="listitem" style={{ gridColumn: n }}>
+                <span className="rs-oculto">Ventas: sin cargar.</span>
+              </div>
+            </>
+          )}
+        </div>
+        {falta ? (
           <div className="rs-emb-pie">
             <span>¿Cuántas ventas cerró el cliente este mes? Con ese dato sale el costo por venta y cuánto vuelve por cada {unidad} de pauta.</span>
             <button className="btn sm" onClick={onVentas}>Cargar ventas</button>
@@ -358,6 +486,41 @@ function PanelEmbudo({ e, moneda, aprox, onVentas }) {
       </div>
     </div>
   );
+}
+
+// Carga en palabras (2026-12-13): detrás de la casilla va una copia exacta de
+// lo escrito, con lo entendido resaltado; la casilla es transparente encima y
+// se escribe normal. Mismo texto, misma letra y mismo ancho: el resaltado cae
+// justo debajo de cada número. Dato = azul de los datos; duda = ámbar; un
+// número que otro reemplazó, tachado.
+// Las clases van escritas enteras: el armado borra el CSS de clases que no
+// aparecen tal cual en el código.
+const CLASE_MARCA = { dato: 'rs-marca--dato', palabra: 'rs-marca--palabra', duda: 'rs-marca--duda', pisado: 'rs-marca--pisado' };
+function EspejoEscrito({ texto, marcas, foco }) {
+  const partes = [];
+  const vistas = {};
+  let k = 0;
+  [...marcas].sort((a, b) => a.i - b.i).forEach(m => {
+    if (m.i < k || m.j <= m.i) return;
+    if (m.i > k) partes.push(texto.slice(k, m.i));
+    const base = `${m.tipo}|${m.red || ''}|${m.campo || ''}`;
+    vistas[base] = (vistas[base] || 0) + 1;
+    const enFoco = foco && m.red === foco.red && m.campo === foco.campo && (m.tipo === 'dato' || m.tipo === 'palabra');
+    partes.push(<span key={`${base}|${vistas[base]}`} className={`rs-marca ${CLASE_MARCA[m.tipo] || ''}${enFoco ? ' es-foco' : ''}`}>{texto.slice(m.i, m.j)}</span>);
+    k = m.j;
+  });
+  partes.push(texto.slice(k));
+  return <div className="rs-escrito-espejo" aria-hidden="true">{partes}{'\u200b'}</div>;
+}
+// Lo entendido, por red y en el orden en que se escribió.
+function gruposLectura(entendido) {
+  const grupos = [];
+  entendido.forEach(x => {
+    let g = grupos.find(y => y.red === x.red);
+    if (!g) grupos.push(g = { red: x.red, filas: [] });
+    g.filas.push(x);
+  });
+  return grupos;
 }
 
 // 4 · Mejores y peores: del nivel más fino que haya (el anuncio que hay que tocar).
@@ -618,6 +781,21 @@ function ResultadosRedes({ clientes, clienteInicial = '', onVolver }) {
   const anteriorTotal = anterior ? R.resumen(anterior).resultados : null;
   const [cargaAbierta, setCargaAbierta] = useState(false);
   const [frase, setFrase] = useState('');
+  // El dato de «Lo que entendí» que tiene el mouse (se resalta en lo escrito) y
+  // los campos que acaban de llenarse desde el texto (destellan un momento).
+  const [focoLect, setFocoLect] = useState(null);
+  const [recien, setRecien] = useState(null);
+  const recienReloj = useRef(0);
+  const escritoRef = useRef(null);
+  // La casilla crece con lo escrito: nunca se desplaza, así el resaltado de
+  // atrás queda siempre debajo de su texto.
+  React.useLayoutEffect(() => {
+    const el = escritoRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${el.scrollHeight}px`;
+  });
+  useEffect(() => () => clearTimeout(recienReloj.current), []);
   // La moneda de siempre del cliente (la del último mes con pauta): la que se
   // pone sola al escribir la inversión a mano. Sin historia, dólares.
   const monedaUsual = useMemo(() => {
@@ -669,6 +847,10 @@ function ResultadosRedes({ clientes, clienteInicial = '', onVolver }) {
     });
     const n = lectura.entendido.length;
     setRed(lectura.entendido[0].red);
+    setRecien(new Set(lectura.entendido.map(x => `${x.red}.${x.campo}`)));
+    clearTimeout(recienReloj.current);
+    recienReloj.current = setTimeout(() => setRecien(null), 1900);
+    setFocoLect(null);
     setMensaje(`Pasé ${n} ${n === 1 ? 'dato' : 'datos'} al formulario: revisalos y guardá.`);
     setFrase('');
   };
@@ -863,7 +1045,7 @@ function ResultadosRedes({ clientes, clienteInicial = '', onVolver }) {
           </div>
 
           <div className={campFino.filas.length > 0 ? 'rs-dos rs-dos--parejo' : 'rs-uno'}>
-            <PanelEmbudo e={emb} moneda={monedaPauta} aprox={(vista.anuncios || []).length > 1} onVentas={abrirVentas} />
+            <PanelEmbudo key={`${clienteId}-${mes}`} e={emb} moneda={monedaPauta} aprox={(vista.anuncios || []).length > 1} onVentas={abrirVentas} />
             {campFino.filas.length > 0 && <PanelRanking rk={rk} moneda={monedaPauta} nivel={fino} promedio={campFino.promedio} />}
           </div>
 
@@ -949,7 +1131,7 @@ function ResultadosRedes({ clientes, clienteInicial = '', onVolver }) {
 
       <div className="panel crop rs-carga">
         <div className="panel-head" style={{ flexWrap: 'wrap', gap: 8 }}>
-          <div className="panel-title">Cargar datos <span className="dim">· {R.nombreMes(mes)}</span></div>
+          <div className="panel-title">Cargar datos <span className="dim">de {R.nombreMes(mes)}</span></div>
           <label className="btn sm" style={{ marginLeft: 'auto', cursor: 'pointer' }} title="Administrador de anuncios › Exportar › CSV, del 1 a la fecha de hoy (o al último día si el mes ya cerró). Sirve por campaña, por conjunto o por anuncio, con o sin desglose por día.">
             <Icon name="dl" size={11} /> Importar CSV de Meta Ads
             <input type="file" accept=".csv,text/csv" style={{ display: 'none' }} onChange={e => { importarCsv(e.target.files && e.target.files[0]); e.target.value = ''; }} />
@@ -973,29 +1155,49 @@ function ResultadosRedes({ clientes, clienteInicial = '', onVolver }) {
                 onChange={e => { cambiado.current = true; setBorrador(b => ({ ...b, corte: e.target.value || hoy })); }} />
             </label>
           )}
-          <div className="rs-palabras">
-            <label className="field"><span>Escribilo como lo dirías</span>
-              <textarea className="textarea" rows="2" value={frase} onChange={e => setFrase(e.target.value)}
-                placeholder="Invertimos L 12 mil y llegaron 950 mensajes; alcance 85 mil. Instagram: 300 seguidores nuevos. Vendimos 12 por L 450 mil." />
-            </label>
-            {lectura && (lectura.entendido.length > 0 || lectura.dudas.length > 0) && (
-              <div className="rs-palabras-lectura" aria-live="polite">
-                {lectura.entendido.length > 0 && <span className="rs-palabras-tit">Entendí</span>}
-                {lectura.entendido.map(x => (
-                  <span key={`${x.red}-${x.campo}`} className="rs-chip" style={{ '--tono': 'var(--ok)' }}>
-                    {x.red === 'ventas' ? '' : `${nombreRed(x.red)} · `}{nombreCampo(x.campo).toLowerCase()} {x.campo === 'inversion' || x.campo === 'monto' ? fmtPlata(x.moneda || (borrador.redes[x.red] || {}).moneda || monedaPauta, x.valor) : fmtN(x.valor)}
-                  </span>
-                ))}
-                {lectura.dudas.map((t, i) => <span key={i} className="rs-chip" style={{ '--tono': 'var(--warn)' }}>{t}</span>)}
-                {lectura.entendido.length > 0 && <button className="btn sm primary" onClick={usarFrase}>Pasar al formulario</button>}
+          <div className="rs-escribir">
+            <div className="rs-escribir-col">
+              <label className="rs-escribir-tit" htmlFor="rs-escrito">Escribilo como lo dirías</label>
+              <div className="rs-escrito">
+                <EspejoEscrito texto={frase} marcas={lectura ? lectura.marcas : []} foco={focoLect} />
+                <textarea id="rs-escrito" ref={escritoRef} rows="3" value={frase} spellCheck={false} onChange={e => setFrase(e.target.value)}
+                  placeholder="Invertimos L 12 mil y llegaron 950 mensajes; alcance 85 mil. Instagram: 300 seguidores nuevos. Vendimos 12 por L 450 mil." />
               </div>
-            )}
+            </div>
+            <div className="rs-escribir-col">
+              <div className="rs-escribir-tit" id="rs-entendi">Lo que entendí</div>
+              <div className="rs-lectura" aria-live="polite" aria-labelledby="rs-entendi">
+                {!lectura || (!lectura.entendido.length && !lectura.dudas.length) ? (
+                  <p className="rs-lectura-vacia">Cada número que entienda aparece acá, con el dato al que va. No se guarda nada hasta que lo pases al formulario y guardes.</p>
+                ) : (
+                  <>
+                    {gruposLectura(lectura.entendido).map(g => (
+                      <div key={g.red} className="rs-lect-grupo">
+                        <div className="rs-lect-red">{nombreRed(g.red)}</div>
+                        {g.filas.map(x => (
+                          <div key={x.campo} className={`rs-lect-fila${focoLect && focoLect.red === x.red && focoLect.campo === x.campo ? ' es-foco' : ''}`}
+                            onMouseEnter={() => setFocoLect({ red: x.red, campo: x.campo })} onMouseLeave={() => setFocoLect(null)}>
+                            <i aria-hidden="true" />
+                            <span>{nombreCampo(x.campo)}</span>
+                            <b key={x.valor} className="mono">{x.campo === 'inversion' || x.campo === 'monto' ? fmtPlata(x.moneda || (borrador.redes[x.red] || {}).moneda || monedaPauta, x.valor) : fmtN(x.valor)}</b>
+                          </div>
+                        ))}
+                      </div>
+                    ))}
+                    {lectura.dudas.map((t, i) => <div key={`duda-${i}`} className="rs-lect-fila rs-lect-duda"><i aria-hidden="true" /><span>{t}</span></div>)}
+                    <button className="btn sm primary" onClick={usarFrase} disabled={!lectura.entendido.length}>Pasar al formulario</button>
+                  </>
+                )}
+              </div>
+            </div>
           </div>
           <div className="rs-campos-tit">O campo por campo</div>
           <div className="segmented resultados-redes" role="tablist" aria-label="Red">
             {PESTANAS.map(x => (
               <button key={x.id} role="tab" aria-selected={red === x.id} className={red === x.id ? 'on' : ''} onClick={() => setRed(x.id)}>
-                {x.label}{conDatos(x.id) ? ' ·' : ''}
+                {x.label}
+                {conDatos(x.id) && <i className={`rs-tab-dato${recien && [...recien].some(k => k.startsWith(`${x.id}.`)) ? ' es-recien' : ''}`} aria-hidden="true" />}
+                {conDatos(x.id) && <span className="rs-oculto"> (con datos)</span>}
               </button>
             ))}
           </div>
@@ -1013,7 +1215,7 @@ function ResultadosRedes({ clientes, clienteInicial = '', onVolver }) {
               const plata = c.id === 'inversion' || c.id === 'monto';
               const leido = leidoDe(crudo, plata);
               return (
-                <label key={c.id} className="field" title={c.ayuda}>
+                <label key={c.id} className={`field${recien && recien.has(`${redDef ? red : 'ventas'}.${c.id}`) ? ' rs-campo--recien' : ''}`} title={c.ayuda}>
                   <span>{c.label}</span>
                   <input className="input mono" placeholder="—" value={crudo ?? ''} onChange={e => (redDef ? setCampo(red, c.id, e.target.value) : setVenta(c.id, e.target.value))} />
                   {leido && <small className={`rs-leido${leido.mal ? ' rs-leido--mal' : ''}`}>{leido.mal ? 'no lo entiendo' : `= ${plata ? fmtPlata(redDef ? (valorRed.moneda || monedaUsual) : monedaPauta, leido.n) : fmtN(leido.n)}`}</small>}

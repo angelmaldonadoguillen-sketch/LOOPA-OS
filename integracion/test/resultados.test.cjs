@@ -350,6 +350,27 @@ test('carga en palabras: cada número con su palabra, la red que se nombra y las
   assert.match(R.leerTexto('15 mil').dudas[0], /no sé qué dato es/);
 });
 
+test('carga en palabras: marca en lo escrito qué entendió, qué no y qué quedó pisado', () => {
+  const t = 'Inversión L 8 mil y llegaron 300 mensajes. 15 mil';
+  const l = R.leerTexto(t);
+  const de = (x, texto, tipo) => x.marcas.filter(m => m.tipo === tipo).map(m => texto.slice(m.i, m.j));
+  assert.deepEqual(de(l, t, 'dato'), ['L 8 mil', '300']);
+  assert.deepEqual(de(l, t, 'palabra'), ['Inversión', 'mensajes'], 'la palabra que dijo qué dato es');
+  assert.deepEqual(de(l, t, 'duda'), ['15 mil']);
+  assert.deepEqual(l.marcas.filter(m => m.tipo === 'dato').map(m => `${m.red}.${m.campo}`), ['meta_ads.inversion', 'meta_ads.mensajes']);
+  // Una tilde escrita aparte (e + ´) no corre las marcas.
+  const d = 'Inversio\u0301n L 8 mil';
+  assert.deepEqual(de(R.leerTexto(d), d, 'dato'), ['L 8 mil']);
+  assert.deepEqual(de(R.leerTexto(d), d, 'palabra'), ['Inversio\u0301n']);
+  // El mismo dato dos veces: vale el último y el primero queda pisado.
+  const p2 = 'alcance 85 mil, alcance 90 mil';
+  const l2 = R.leerTexto(p2);
+  assert.deepEqual(de(l2, p2, 'pisado'), ['85 mil']);
+  assert.deepEqual(de(l2, p2, 'dato'), ['90 mil']);
+  assert.equal(l2.redes.meta_ads.alcance, 90000);
+  assert.deepEqual(R.leerTexto('').marcas, []);
+});
+
 test('diagnóstico sin tiendas: una campaña con casi toda la pauta pide el detalle por conjunto', () => {
   const dic = { mes: '2026-12', corte: '2026-12-11', redes: { meta_ads: { inversion: 1000, moneda: 'USD', mensajes: 100 } },
     anuncios: [{ nombre: 'Promo zona norte', inversion: 900, mensajes: 95 }, { nombre: 'Otra', inversion: 100, mensajes: 5 }],

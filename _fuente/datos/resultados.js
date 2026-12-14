@@ -659,8 +659,23 @@ const LoopaResultados = (function () {
   const NUM_TEXTO = /(?:\b(?:l|lps|hnl|usd)\.?\s*|\$\s*)?\d[\d.,]*(?:\s\d{3}(?!\d))*(?:\s*(?:millones|millon|mill|mm|mil|k|m)\b)?(?:\s*(?:de\s+)?(?:lempiras|lps|hnl|dolares|usd)\b)?/g;
   const NO_ES_DATO_ANTES = /\b(del|al|el|dia|dias|hasta|desde)\s*$/;
   const NO_ES_DATO_DESPUES = /^\s*(%|por ciento|(de\s+)?(enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre|octubre|noviembre|diciembre)\b|dias?\b|semanas?\b|meses?\b|anos?\b|horas?\b)/;
+  // `marcas` dice dónde está cada cosa en lo escrito (para resaltarla en la
+  // casilla): {tipo, i, j} con tipo dato (se entendió), palabra (la que dijo
+  // qué dato es), duda (no se supo) o pisado (otro número del mismo dato lo
+  // reemplazó). i y j son posiciones en el texto tal como se escribió.
   function leerTexto(texto, { red = 'meta_ads' } = {}) {
-    const out = { redes: {}, ventas: {}, entendido: [], dudas: [] };
+    const out = { redes: {}, ventas: {}, entendido: [], dudas: [], marcas: [] };
+    // Sin tildes y en minúsculas letra por letra, recordando de qué letra del
+    // original sale cada una (una tilde escrita aparte no corre las marcas).
+    const crudo = String(texto || '');
+    let base = '';
+    const ori = [];
+    for (let i = 0; i < crudo.length; i++) {
+      const c = sinMarcas(crudo[i]);
+      for (let k = 0; k < c.length; k++) { base += c[k]; ori.push(i); }
+    }
+    ori.push(crudo.length);
+    const marcar = (tipo, a, b, extra) => { out.marcas.push({ tipo, i: ori[a], j: ori[b], ...extra }); };
     let actual = REDES.some(r => r.id === red) ? red : 'meta_ads';
     const tiene = (id, campo) => REDES.find(r => r.id === id).campos.includes(campo);
     const destino = (campo) => {
@@ -669,21 +684,33 @@ const LoopaResultados = (function () {
       const pauta = actual === 'tiktok' || actual === 'tiktok_ads' ? 'tiktok_ads' : 'meta_ads';
       return tiene(pauta, campo) ? pauta : null;
     };
-    const poner = (campo, n, frase) => {
+    const poner = (campo, n, frase, o, k) => {
       const valor = numero(n.crudo, { entero: !esPlata(campo) });
       if (valor === null) return;
       const dest = destino(campo);
-      if (!dest) { out.dudas.push(`«${frase.trim()}»: ¿de qué red? Nombrala antes (Facebook, Instagram o TikTok).`); return; }
+      if (!dest) { out.dudas.push(`«${frase.trim()}»: ¿de qué red? Nombrala antes (Facebook, Instagram o TikTok).`); marcar('duda', o + n.i, o + n.j); return; }
       const moneda = esPlata(campo) ? n.moneda : null;
       if (dest === 'ventas') out.ventas[campo] = valor;
       else {
         out.redes[dest] = { ...(out.redes[dest] || {}), [campo]: valor };
         if (campo === 'inversion' && moneda) out.redes[dest].moneda = moneda;
       }
+      if (out.entendido.some(x => x.red === dest && x.campo === campo)) {
+        out.marcas = out.marcas
+          .filter(m => !(m.tipo === 'palabra' && m.red === dest && m.campo === campo))
+          .map(m => (m.tipo === 'dato' && m.red === dest && m.campo === campo ? { ...m, tipo: 'pisado' } : m));
+      }
       out.entendido = out.entendido.filter(x => !(x.red === dest && x.campo === campo));
       out.entendido.push({ red: dest, campo, valor, moneda });
+      marcar('dato', o + n.i, o + n.j, { red: dest, campo });
+      if (k) marcar('palabra', o + k.i, o + k.j, { red: dest, campo });
     };
-    sinMarcas(texto || '').split(/[;\n]+|,(?!\d)|\.\s+(?=[a-z])|\s+y\s+|\s+e\s+/).forEach(f => {
+    const SEP = /[;\n]+|,(?!\d)|\.\s+(?=[a-z])|\s+y\s+|\s+e\s+/g;
+    const trozos = [];
+    let desde = 0;
+    for (let m = SEP.exec(base); m; m = SEP.exec(base)) { trozos.push([desde, base.slice(desde, m.index)]); desde = m.index + m[0].length; }
+    trozos.push([desde, base.slice(desde)]);
+    trozos.forEach(([o, f]) => {
       if (!f || !f.trim()) return;
       const r = REDES_TEXTO.find(([, re]) => re.test(f));
       if (r) actual = r[0];
@@ -710,7 +737,7 @@ const LoopaResultados = (function () {
       const hayVentas = kws.some(k => k.campo === 'cantidad' || k.campo === 'monto');
       const nuevos = /\b(gan\w*|sum\w*|nuevos?)\b/.test(f);
       const usadas = new Set();
-      const libre = (a, b, n) => !nums.some(o => o !== n && o.i >= a && o.j <= b);
+      const libre = (a, b, n) => !nums.some(x => x !== n && x.i >= a && x.j <= b);
       nums.forEach(n => {
         const despues = kws.find(k => k.i >= n.j && !usadas.has(k) && libre(n.j, k.i, n));
         const previa = [...kws].reverse().find(k => k.j <= n.i && !usadas.has(k) && libre(k.j, n.i, n));
@@ -722,8 +749,8 @@ const LoopaResultados = (function () {
         if (n.moneda && (campo === 'cantidad' || (!campo && hayVentas))) campo = 'monto';
         else if (n.moneda && !campo) campo = 'inversion';
         if (campo === 'seguidores' && (n.mas || nuevos)) campo = 'seguidores_nuevos';
-        if (!campo) { out.dudas.push(`«${n.crudo.trim()}»: no sé qué dato es. Escribí al lado qué es (mensajes, alcance…).`); return; }
-        poner(campo, n, f);
+        if (!campo) { out.dudas.push(`«${n.crudo.trim()}»: no sé qué dato es. Escribí al lado qué es (mensajes, alcance…).`); marcar('duda', o + n.i, o + n.j); return; }
+        poner(campo, n, f, o, k);
       });
     });
     return out;

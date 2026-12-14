@@ -147,6 +147,28 @@ particular, y los datos se escriben como se dicen.
   (`masBarato`, `masCaro`) en vez de tiendas.
 - Sin cambios de reglas de Firestore: `ventas` ya era un mapa.
 
+### El mismo día · estilo propio para el embudo y la carga
+
+Ángel: «parece sacado de Claude… metele sazón, animación, diseño, criterio».
+
+- **Embudo**: deja de ser una lista de barras y pasa a ser una forma: un cuerno
+  que se angosta de la pauta a la venta, con una compuerta por paso. Un solo
+  azul que se aclara hacia las ventas (rampa ordinal validada contra la tarjeta
+  oscura, el color va con el paso y no con su lugar). Alto en raíz cúbica: se
+  ve la caída sin que el último paso desaparezca. Arriba cuántos, en el cuerno
+  cuántos siguieron (%), abajo lo que costó cada uno. Al entrar se llena de
+  izquierda a derecha y las cifras cuentan hasta su valor (única animación del
+  panel, nada con «reducir movimiento»). Sin ventas, el último paso queda
+  dibujado vacío. Al señalar una columna (mouse o teclado) las demás se apagan.
+- **Carga en palabras**: `leerTexto` devuelve `marcas` (dónde está cada dato,
+  palabra, duda o número pisado en lo escrito). La casilla resalta en vivo cada
+  número entendido (copia exacta detrás de una casilla transparente); al lado,
+  «Lo que entendí» dato por dato, por red. Al pasarlo al formulario, los campos
+  que se llenaron destellan y la pestaña que recibió datos late. Las pestañas
+  con datos llevan un punto en vez de «·».
+- Ojo con el armado: borra el CSS de las clases que no aparecen escritas tal
+  cual en el código; las clases que se arman con una variable van en una tabla.
+
 ## Cómo se probó
 
 - Unitarias: 379/379 (`node --test integracion/test/*.test.cjs`).
@@ -160,3 +182,9 @@ particular, y los datos se escriben como se dicen.
   frase con pauta, Instagram y ventas, campos con «L 8 mil» y «1.250», el
   aviso de guardado con un valor que no se entiende (no guardó), el botón
   «Cargar ventas» del embudo y la vista de celular (375 px).
+- 2026-12-13, estilo: unitarias 386/386; vista local con un cliente inventado:
+  el embudo lleno, sin ventas y con ventas agregadas después, el llenado
+  frenado para ver la animación, el panel a media pantalla (440 px) y en el
+  celular (375 px), las marcas de la casilla (dato, palabra, duda y pisado,
+  también en el celular), el destello al pasar al formulario. Sin errores en
+  la consola.
