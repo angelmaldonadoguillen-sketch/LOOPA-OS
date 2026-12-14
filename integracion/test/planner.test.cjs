@@ -193,3 +193,16 @@ test('validaciones de contexto: enlace de cliente, tablero y fechas', () => {
   assert.equal(p.status, 'ready', 'una fecha pasada avisa pero no bloquea');
   assert.ok(p.issues.some(i => i.code === 'work_item.session_in_past'));
 });
+
+// Clientes por equipo (2026-12-14): la tarjeta nace con la copia del equipo de
+// su ficha (equipoCliente), para que las reglas sepan quién la ve.
+test('la tarjeta generada lleva la copia del equipo de su cliente', () => {
+  const sale = saleOf('paquete-mismo-dia');
+  const sinEquipo = plan(sale);
+  assert.ok(sinEquipo.tasks.length > 0);
+  sinEquipo.tasks.forEach(t => assert.deepEqual(t.equipoCliente, {}, 'una ficha sin equipo: sólo la ve quien ve todos'));
+  const context = structuredClone(fx.context);
+  const id = sinEquipo.tasks[0].clientId;
+  context.clients[id] = { ...context.clients[id], equipo: { u9: true, u2: true, todos: true, u7: false } };
+  plan(sale, context).tasks.forEach(t => assert.deepEqual(t.equipoCliente, { u2: true, u9: true }));
+});

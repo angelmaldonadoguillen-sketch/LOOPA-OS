@@ -466,7 +466,38 @@ const hoyISO = () => localISO(new Date(TODAY));
 const nombreMes = () => new Date(TODAY).toLocaleDateString('es-ES', { month: 'long' });
 
 // ── Client detail panel ──────────────────────────────────────────
-const ClientDetail = ({ client, projects, columns = [], onClose, onUpdate, onDelete, onSetPortal, onTogglePortalTask, comercial = null, puntos = 0 }) => {
+// ── Equipo del cliente (2026-12-14) ──────────────────────────────
+// Quiénes del tablero trabajan este cliente. Quien no tiene «Ver todos los
+// clientes» ve sólo los clientes donde está marcado (y sus tarjetas): lo
+// hacen cumplir las reglas con la copia del equipo en cada tarjeta.
+const EquipoFicha = ({ client, miembros = [], editable, onCambiar }) => {
+  if (!miembros.length) return null;
+  const equipo = client.equipo && typeof client.equipo === 'object' ? client.equipo : {};
+  const dentro = miembros.filter(m => equipo[m.id] === true).length;
+  return (
+    <section className="fc-bloque" data-test="ficha-equipo">
+      <div className="fc-bloque-cab">
+        <div className="fc-titulo"><Icon name="users" size={14} /> Equipo <span className="fc-nota">· {dentro === 0 ? 'nadie todavía' : dentro === 1 ? '1 persona' : `${dentro} personas`}</span></div>
+      </div>
+      <div className="fc-equipo" role="group" aria-label={`Equipo de ${client.name}`}>
+        {miembros.map(m => {
+          const on = equipo[m.id] === true;
+          return (
+            <button key={m.id} type="button" className={on ? 'fc-persona es-dentro' : 'fc-persona'} aria-pressed={on} disabled={!editable}
+              onClick={() => onCambiar(m.id, !on)}>
+              <Avatar user={m} size={22} />
+              <span className="fc-persona-nombre">{m.name || m.email || 'Sin nombre'}</span>
+              <span className="fc-persona-marca" aria-hidden="true"><Icon name="check" size={11} strokeWidth={2.4} /></span>
+            </button>
+          );
+        })}
+      </div>
+      <p className="fc-equipo-nota">Ven este cliente y sus tarjetas las personas marcadas. Quien tiene «Ver todos los clientes» lo ve igual.</p>
+    </section>
+  );
+};
+
+const ClientDetail = ({ client, projects, columns = [], onClose, onUpdate, onDelete, onSetPortal, onTogglePortalTask, comercial = null, puntos = 0, miembros = [] }) => {
   const [confirmDel, setConfirmDel] = useState(false);
   const [filtro, setFiltro] = useState('pendientes');
   const [verTodas, setVerTodas] = useState(false);
@@ -580,6 +611,14 @@ const ClientDetail = ({ client, projects, columns = [], onClose, onUpdate, onDel
                 onPublicar={onSetPortal ? () => onSetPortal(client, true) : null}
                 onDesactivar={onSetPortal ? () => onSetPortal(client, false) : null} />
             </section>
+
+            {/* Equipo: quiénes ven y trabajan este cliente. */}
+            <EquipoFicha client={client} miembros={miembros} editable={editable}
+              onCambiar={(uid, on) => {
+                const equipo = { ...(client.equipo || {}) };
+                if (on) equipo[uid] = true; else delete equipo[uid];
+                upd({ equipo });
+              }} />
 
             {/* Cómo va el mes: una cifra, una barra, una leyenda */}
             <section className="fc-bloque">
@@ -1046,7 +1085,7 @@ const ClientAutocomplete = ({ value, onChange, clients = [], onCreateClient, fie
 };
 
 // ── Clients section (main) ───────────────────────────────────────
-const ClientsSection = ({ clients, projects, columns = [], onCreateClient, onUpdateClient, onDeleteClient, onSetClientPortal, onTogglePortalTask, openClientId, onOpenClient, onCloseClient, comercial = null, tableroVentas = null, onIrATablero }) => {
+const ClientsSection = ({ clients, projects, columns = [], onCreateClient, onUpdateClient, onDeleteClient, onSetClientPortal, onTogglePortalTask, openClientId, onOpenClient, onCloseClient, comercial = null, tableroVentas = null, onIrATablero, miembros = [], verTodosClientes = true }) => {
   const [search, setSearch]   = useState('');
   const [showNew, setShowNew] = useState(false);
   const [conSaldo, setConSaldo] = useState(false);
@@ -1154,8 +1193,9 @@ const ClientsSection = ({ clients, projects, columns = [], onCreateClient, onUpd
               </div>
               <div>
                 <div className="text-[15px] font-medium mb-1">
-                  {search ? `Sin resultados para "${search}"` : tableroVentas ? 'Este tablero no tiene clientes' : 'Sin clientes aún'}
+                  {search ? `Sin resultados para "${search}"` : !verTodosClientes ? 'Todavía no estás en el equipo de ningún cliente' : tableroVentas ? 'Este tablero no tiene clientes' : 'Sin clientes aún'}
                 </div>
+                {!search && !verTodosClientes && <div className="text-[13px] text-[var(--text-muted)]">Te suma quien edita los clientes, desde la ficha de cada uno.</div>}
               </div>
               {!search && onCreateClient && (
                 <button
@@ -1192,6 +1232,7 @@ const ClientsSection = ({ clients, projects, columns = [], onCreateClient, onUpd
       {openClient && (
         <ClientDetail
           client={openClient}
+          miembros={miembros}
           projects={projects}
           columns={columns}
           onClose={onCloseClient}

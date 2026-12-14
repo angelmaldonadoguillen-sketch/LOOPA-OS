@@ -128,7 +128,45 @@ service cloud.firestore {
       return approved() && (
         myUid() in data.viewerIds
         || isMember(data.workspaceId)
-      );
+      ) && veTarjeta(data);
+    }
+
+    // ── Clientes por equipo (2026-12-14) ─────────────────────────
+    // Estar en el tablero ya no alcanza para ver a todos los clientes. Cada
+    // ficha lleva su equipo (equipo: {uid: true}) y cada tarjeta, una copia
+    // (equipoCliente) para que las CONSULTAS se puedan autorizar: la app pide
+    // «workspaceId == X y equipoCliente.<uid> == true» (y equipoCliente.todos
+    // para las tarjetas sin cliente). Quien tiene «Ver todos los clientes»
+    // (y el Dueño) ve todo, como antes. Una tarjeta sin la copia todavía sólo
+    // la ve quien ve todos: la app la completa al abrir el tablero.
+    function veTodosLosClientes() {
+      return can('todosClientes');
+    }
+    function veTarjeta(data) {
+      return veTodosLosClientes()
+             || data.equipoCliente.todos == true
+             || data.equipoCliente[myUid()] == true;
+    }
+    function veFicha(data) {
+      return veTodosLosClientes() || data.equipo[myUid()] == true;
+    }
+    // El equipo de una ficha: uids, sin la clave reservada «todos».
+    function equipoValido(e) {
+      return e is map && e.size() <= 60 && !e.keys().hasAny(['todos']);
+    }
+    // La copia en la tarjeta: con clientId, igual al equipo de esa ficha
+    // (como queda después de la escritura, así cambiar el equipo y sus
+    // tarjetas va en un lote); sin clientId la calcula la app por el nombre
+    // del cliente, o {todos: true} si la tarjeta no es de un cliente.
+    function equipoClienteValido(data) {
+      return data.equipoCliente is map
+             && data.equipoCliente.size() <= 60
+             && (!data.keys().hasAny(['clientId'])
+                 || data.equipoCliente == getAfter(/databases/$(database)/documents/frame_clients/$(data.clientId)).data.get('equipo', {}));
+    }
+    function equipoClienteIntacto() {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(['equipoCliente'])
+             || equipoClienteValido(request.resource.data);
     }
 
     function validProjectVisibility(data) {
@@ -426,10 +464,13 @@ service cloud.firestore {
       // otro tablero se puede dejar de mostrar, pero no destruir para todos.
       // LOOPA: una tarea generada por una venta no se borra (se archiva).
       // Rangos: borrar tarjetas pide «Borrar tarjetas»; trabajarlas no pide nada.
-      allow delete: if memberOfExisting() && !fromSale(resource.data) && !fromPoints(resource.data) && can('borrarTareas');
+      allow delete: if memberOfExisting() && veTarjeta(resource.data) && !fromSale(resource.data) && !fromPoints(resource.data) && can('borrarTareas');
       // Crear pide «Crear tareas», salvo restaurar de la papelera (la tarea
       // vuelve con su id), que es de quien puede usar la papelera.
       allow create: if memberOfIncoming()
+                    // Clientes por equipo: sólo para un cliente que uno ve.
+                    && veTarjeta(request.resource.data)
+                    && (!request.resource.data.keys().hasAny(['equipoCliente']) || equipoClienteValido(request.resource.data))
                     && (can('crearTareas')
                         || (can('borrarTareas') && exists(/databases/$(database)/documents/frame_trash/$(doc))))
                     // LOOPA: la procedencia la escribe sólo el servidor, y los
@@ -452,6 +493,10 @@ service cloud.firestore {
       allow update: if (
         // LOOPA: procedencia, entrega de venta y clientId (ver projectEditAllowed).
         projectEditAllowed()
+        // Clientes por equipo: sólo quien ve la tarjeta, antes y después, y la
+        // copia del equipo sólo pasa a ser la correcta.
+        && veTarjeta(resource.data) && veTarjeta(request.resource.data)
+        && equipoClienteIntacto()
         // LOOPA: el campo id, si cambia, sólo puede ser el id del documento.
         && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['id']) || request.resource.data.id == doc)
         && ((
@@ -472,6 +517,7 @@ service cloud.firestore {
         // C) Al entrar una persona nueva a un tablero compartido, puede agregarse
         //    únicamente a sí misma a la ACL de las tareas ya vinculadas allí.
         approved()
+        && veTarjeta(resource.data)
         && resource.data.keys().hasAll(['workspaceIds', 'viewerIds'])
         && !(myUid() in resource.data.viewerIds)
         && memberOfSelectedWorkspace(resource.data)
@@ -549,10 +595,11 @@ service cloud.firestore {
       function clientSalesKeys() {
         return ['legacyLoopaIds', 'hasSales'];
       }
-      allow read:   if memberOfExisting();
+      // Clientes por equipo: la ficha la ve su equipo y quien ve todos.
+      allow read:   if memberOfExisting() && veFicha(resource.data);
       // Rangos: crear, cambiar y borrar fichas pide «Editar clientes»;
       // publicar o quitar el portal (sólo esas marcas), «Portal del cliente».
-      allow delete: if memberOfExisting() && !resource.data.keys().hasAny(clientSalesKeys())
+      allow delete: if memberOfExisting() && veFicha(resource.data) && !resource.data.keys().hasAny(clientSalesKeys())
                     && can('clientes');
       // Auditoría: quién creó o editó desde LOOPA lo escribe sólo el servidor.
       // createdAt sí puede venir al crear (FRAME crea así sus fichas), pero
@@ -562,9 +609,13 @@ service cloud.firestore {
       }
       allow create: if memberOfIncoming()
                     && can('clientes')
+                    && veFicha(request.resource.data)
+                    && equipoValido(request.resource.data.get('equipo', {}))
                     && !request.resource.data.keys().hasAny(serverOwnedClientKeys().concat(clientAuthorKeys()))
                     && request.resource.data.get('id', doc) == doc;
       allow update: if memberOfExisting() && memberOfIncoming()
+                    && veFicha(resource.data) && veFicha(request.resource.data)
+                    && equipoValido(request.resource.data.get('equipo', {}))
                     && (can('clientes')
                         || (can('portal')
                             && request.resource.data.diff(resource.data).affectedKeys()
@@ -922,11 +973,13 @@ service cloud.firestore {
 
     // Rangos: mandar a la papelera, restaurar y vaciarla pide «Borrar
     // tarjetas». Leer sigue siendo de los miembros (la app la escucha).
+    // Clientes por equipo: la papelera mezcla tarjetas de todos los clientes,
+    // así que es de quien ve todos.
     match /frame_trash/{doc} {
-      allow read:   if memberOfExisting();
-      allow delete: if memberOfExisting() && can('borrarTareas');
-      allow create: if memberOfIncoming() && can('borrarTareas');
-      allow update: if memberOfExisting() && memberOfIncoming() && can('borrarTareas');
+      allow read:   if memberOfExisting() && veTodosLosClientes();
+      allow delete: if memberOfExisting() && veTodosLosClientes() && can('borrarTareas');
+      allow create: if memberOfIncoming() && veTodosLosClientes() && can('borrarTareas');
+      allow update: if memberOfExisting() && memberOfIncoming() && veTodosLosClientes() && can('borrarTareas');
     }
 
     // ── Perfiles ─────────────────────────────────────────────────

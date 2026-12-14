@@ -1781,6 +1781,36 @@ const App = ({ seccion = 'projects', filtro = 'all', barra = null, comercial = n
   // configurar el tablero, clientes, portal y tableros sí.
   const perm = LoopaPermisos.usePermisos();
 
+  // ── Clientes por equipo (2026-12-14) ─────────────────────────
+  // Quien no tiene «Ver todos los clientes» ve sólo los clientes de cuyo
+  // equipo forma parte. Mientras las reglas nuevas no estén publicadas, la
+  // consulta de siempre sigue andando y nadie pierde nada; cuando las reglas
+  // la rechazan, se pasa a pedir sólo lo propio (y se recuerda, para no
+  // preguntar cada vez).
+  const verTodosClientes = perm.esDueno || perm.puede('todosClientes');
+  const claveSoloEquipo = authUser ? `axioma_solo_equipo_${authUser.uid}` : '';
+  const [soloEquipo, setSoloEquipo] = useState(false);
+  useEffect(() => {
+    let v = false;
+    try { v = !!claveSoloEquipo && localStorage.getItem(claveSoloEquipo) === '1'; } catch (e) { /* sin almacenamiento */ }
+    setSoloEquipo(v);
+  }, [claveSoloEquipo]);
+  const filtrarEquipo = soloEquipo && perm.listo && !verTodosClientes;
+  // Un rechazo por permisos de quien no ve todos: las reglas ya filtran.
+  const negadoPorEquipo = (err) => {
+    const e = LoopaPermisos.estado();
+    if (!err || err.code !== 'permission-denied' || !e.listo || e.esDueno || e.permisos.todosClientes === true) return false;
+    try { localStorage.setItem(claveSoloEquipo, '1'); } catch (x) { /* sin almacenamiento */ }
+    setSoloEquipo(true);
+    return true;
+  };
+  // La copia del equipo del cliente que lleva cada tarjeta (las reglas la
+  // usan para saber quién la ve). Sin cliente conocido, abierta al tablero.
+  const conEquipo = (t) => {
+    const debe = LoopaPermisos.equipoDeTarjeta(t, state.clients, { wsId: t.workspaceId || wsId, completo: true });
+    return debe ? { ...t, equipoCliente: debe } : t;
+  };
+
   const filtered    = useMemo(() => applyFilters(state), [state]);
   const openProject = state.openProjectId ? state.projects.find(p => p.id === state.openProjectId) : null;
 
@@ -2094,22 +2124,35 @@ const App = ({ seccion = 'projects', filtro = 'all', barra = null, comercial = n
     const legacyQuery = legacyIds.length > 1
       ? window.db.collection('frame_projects').where('workspaceId', 'in', legacyIds)
       : window.db.collection('frame_projects').where('workspaceId', '==', legacyIds[0] || wsId);
-    const unsubLegacy = legacyQuery
+    // Clientes por equipo: las de mis clientes y las que no son de un cliente.
+    const consultas = filtrarEquipo
+      ? [legacyQuery.where(`equipoCliente.${authUser.uid}`, '==', true), legacyQuery.where('equipoCliente.todos', '==', true)]
+      : [legacyQuery];
+    const partes = consultas.map(() => null);
+    const juntar = () => {
+      legacy.clear();
+      partes.forEach(p => (p || []).forEach(t => legacy.set(t.id, t)));
+      legacyReady = partes.every(p => p !== null);
+      publish();
+    };
+    const unsubsLegacy = consultas.map((q, i) => q
       .onSnapshot((snap) => {
-        legacy.clear();
-        snap.docs.forEach(d => legacy.set(d.id, normalizeProject({ ...d.data(), id: d.id })));
-        legacyReady = true;
-        publish();
+        partes[i] = snap.docs.map(d => normalizeProject({ ...d.data(), id: d.id }));
+        juntar();
       }, (err) => {
+        if (!filtrarEquipo && negadoPorEquipo(err)) return;
         console.error('[FRAME] Tareas del tablero:', err);
-        legacyReady = true;
-        publish();
-      });
+        partes[i] = partes[i] || [];
+        juntar();
+      }));
 
     // Las tareas modernas se consultan por usuario autorizado y se filtran
     // localmente por el tablero activo. Una sola tarea puede aparecer en
     // varios tableros sin crear copias divergentes.
-    const unsubShared = window.db.collection('frame_projects')
+    // Quien ve sólo su equipo no las pide: las reglas no pueden filtrar
+    // esa consulta por cliente y la rechazarían entera.
+    if (filtrarEquipo) sharedReady = true;
+    const unsubShared = filtrarEquipo ? null : window.db.collection('frame_projects')
       .where('viewerIds', 'array-contains', authUser.uid)
       .onSnapshot((snap) => {
         shared.clear();
@@ -2131,8 +2174,8 @@ const App = ({ seccion = 'projects', filtro = 'all', barra = null, comercial = n
         publish();
       });
 
-    return () => { unsubLegacy(); unsubShared(); };
-  }, [authUser?.uid, wsId, inbox, myBoardKey]);
+    return () => { unsubsLegacy.forEach(u => u()); if (unsubShared) unsubShared(); };
+  }, [authUser?.uid, wsId, inbox, myBoardKey, filtrarEquipo, perm.listo]);
 
   // Quién es quién, para que una tarjeta de otro tablero pueda decir de dónde
   // viene sin que haya que arrastrar el dato por media docena de componentes.
@@ -2239,16 +2282,42 @@ const App = ({ seccion = 'projects', filtro = 'all', barra = null, comercial = n
   // ── Firestore: clientes ─────────────────────────────────────
   useEffect(() => {
     if (!authUser || !wsId) return;
-    const col = window.db.collection('frame_clients').where('workspaceId', '==', wsId);
+    let col = window.db.collection('frame_clients').where('workspaceId', '==', wsId);
+    if (filtrarEquipo) col = col.where(`equipo.${authUser.uid}`, '==', true);
     const unsub = col.onSnapshot((snap) => {
       const clients = snap.docs.map(doc => normalizeClient({ ...doc.data(), id: doc.id }));
       dispatch({ type: 'set_clients', clients });
     }, (err) => {
+      if (!filtrarEquipo && negadoPorEquipo(err)) return;
       console.error('Firestore clients error:', err);
       dispatch({ type: 'set_clients', clients: [] });
     });
     return () => unsub();
-  }, [authUser?.uid, wsId]);
+  }, [authUser?.uid, wsId, filtrarEquipo, perm.listo]);
+
+  // ── La copia del equipo en cada tarjeta ─────────────────────
+  // La completa y la corrige quien ve todos los clientes, al abrir el
+  // tablero: tarjetas viejas, las que crea el servidor y las de un cliente
+  // al que se le cambió el equipo. Lo que ya se intentó no se repite.
+  const intentosEquipo = useRef({});
+  useEffect(() => {
+    if (!authUser || !wsId || inbox || !activeWsReady || !perm.listo || !verTodosClientes) return;
+    if (state.loading || state.clientsLoading) return;
+    const pendientes = LoopaPermisos.tarjetasAReconciliar(state.projects, state.clients, wsId)
+      .filter(c => intentosEquipo.current[c.id] !== JSON.stringify(c.equipoCliente));
+    if (!pendientes.length) return;
+    const t = setTimeout(async () => {
+      for (let i = 0; i < pendientes.length; i += 400) {
+        const lote = window.db.batch();
+        pendientes.slice(i, i + 400).forEach(c => {
+          intentosEquipo.current[c.id] = JSON.stringify(c.equipoCliente);
+          lote.update(window.db.collection('frame_projects').doc(c.id), { equipoCliente: c.equipoCliente });
+        });
+        try { await lote.commit(); } catch (e) { console.error('[Axioma] Equipo de las tarjetas:', e); }
+      }
+    }, 1500);
+    return () => clearTimeout(t);
+  }, [authUser?.uid, wsId, inbox, activeWsReady, perm.listo, verTodosClientes, state.projects, state.clients, state.loading, state.clientsLoading]);
 
   // ── Tablero de las ventas (loopa_config/production) ─────────
   // Ahí crea el servidor las fichas de clientes y las tarjetas de cada venta.
@@ -2437,6 +2506,7 @@ const App = ({ seccion = 'projects', filtro = 'all', barra = null, comercial = n
   // ── Firestore: papelera de reciclaje ──────────────────────────
   useEffect(() => {
     if (!authUser || !wsId) return;
+    if (filtrarEquipo) { dispatch({ type: 'set_trash', trash: [] }); return; }
     const col = window.db.collection('frame_trash').where('workspaceId', '==', wsId);
     const unsub = col.onSnapshot(async (snap) => {
       const now = Date.now();
@@ -2458,11 +2528,12 @@ const App = ({ seccion = 'projects', filtro = 'all', barra = null, comercial = n
         .map(d => normalizeProject({ ...d.data(), id: d.id }));
       dispatch({ type: 'set_trash', trash: remaining });
     }, (err) => {
+      if (!filtrarEquipo && negadoPorEquipo(err)) return;
       console.error('Trash listener error:', err);
       dispatch({ type: 'set_trash', trash: [] });
     });
     return () => unsub();
-  }, [authUser?.uid, wsId]);
+  }, [authUser?.uid, wsId, filtrarEquipo, perm.listo]);
 
   const handleCreateCustomType = (typeObj) => {
     if (!puedeConfigurar()) return;
@@ -2815,7 +2886,7 @@ const App = ({ seccion = 'projects', filtro = 'all', barra = null, comercial = n
       clientIdsInTarget: state.clients.filter(c => (c.workspaceId || wsId) === wsId).map(c => c.id),
     });
     dispatch({ type: 'duplicate_project', project: copy });
-    window.db.collection('frame_projects').doc(newId).set(stampWs(copy))
+    window.db.collection('frame_projects').doc(newId).set(conEquipo(stampWs(copy)))
       .catch(err => notifyWriteError(err, 'la copia de la tarea'));
   };
 
@@ -2995,9 +3066,14 @@ const App = ({ seccion = 'projects', filtro = 'all', barra = null, comercial = n
       if (JSON.stringify(project[k]) !== JSON.stringify(prev?.[k])) patch[k] = project[k];
     });
     if (!prev) { // alta: no hay con qué comparar, va entero
-      window.db.collection('frame_projects').doc(project.id).set(stampWs(project))
+      window.db.collection('frame_projects').doc(project.id).set(conEquipo(stampWs(project)))
         .catch(err => notifyWriteError(err, 'la tarea'));
       return;
+    }
+    // Cambió el cliente: la copia del equipo lo sigue.
+    if ('client' in patch || 'clientId' in patch) {
+      const conE = conEquipo(project);
+      if (conE.equipoCliente && !LoopaPermisos.mismoEquipo(prev.equipoCliente, conE.equipoCliente)) patch.equipoCliente = conE.equipoCliente;
     }
     if (Object.keys(patch).length === 0) return;
 
@@ -3031,7 +3107,7 @@ const App = ({ seccion = 'projects', filtro = 'all', barra = null, comercial = n
   const handleCreateProject = (project) => {
     if (!puede('crearTareas', 'crear tareas')) return;
     // Optimistic: dispatch first → snapshot replaces array (no duplicate)
-    const p = stampWs(project);
+    const p = conEquipo(stampWs(project));
     dispatch({ type: 'create_project', project: p });
     window.db.collection('frame_projects').doc(p.id).set(p)
       .catch(err => console.error('Error al crear proyecto:', err));
@@ -3071,7 +3147,7 @@ const App = ({ seccion = 'projects', filtro = 'all', barra = null, comercial = n
       comments:    [],
     };
     dispatch({ type: 'create_project_quiet', project });
-    window.db.collection('frame_projects').doc(id).set(stampWs(project))
+    window.db.collection('frame_projects').doc(id).set(conEquipo(stampWs(project)))
       .catch(err => notifyWriteError(err, 'la tarea nueva'));
   };
 
@@ -3198,6 +3274,9 @@ const App = ({ seccion = 'projects', filtro = 'all', barra = null, comercial = n
 
   const handleCreateClient = (client) => {
     if (!puede('clientes', 'crear clientes')) return;
+    // Quien no ve todos los clientes queda en el equipo del que crea: si no,
+    // no lo vería.
+    if (!LoopaPermisos.puede('todosClientes') && authUser) client = { ...client, equipo: { ...(client.equipo || {}), [authUser.uid]: true } };
     dispatch({ type: 'create_client', client });
     window.db.collection('frame_clients').doc(client.id).set(stampWs(client))
       .catch(err => console.error('Error al crear cliente:', err));
@@ -3352,6 +3431,8 @@ const App = ({ seccion = 'projects', filtro = 'all', barra = null, comercial = n
             return w ? { id: w.id, nombre: w.name || 'de ventas' } : null;
           })()}
           onIrATablero={(id) => dispatch({ type: 'set_active_workspace', id })}
+          miembros={wsMembers}
+          verTodosClientes={verTodosClientes}
           onCreateClient={perm.puede('clientes') ? handleCreateClient : undefined}
           onUpdateClient={perm.puede('clientes') ? handleUpdateClient : undefined}
           onDeleteClient={perm.puede('clientes') ? handleDeleteClient : undefined}

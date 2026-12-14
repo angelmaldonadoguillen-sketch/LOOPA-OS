@@ -68,6 +68,16 @@ const workItemsOf = (task) => (Array.isArray(task && task.sourceWorkItems) ? tas
 const isFichaTask = (task) => Array.isArray(task && task.sourceWorkItems) && task.sourceWorkItems.length > 0
   && task.sourceWorkItems.every(w => typeof w.templateId === 'string' && w.templateId.startsWith('f-'));
 
+// Clientes por equipo (2026-12-14): cada tarjeta lleva una copia del equipo
+// de su ficha (equipoCliente) para que las reglas sepan quién la ve. Igual
+// que LoopaPermisos.equipoDe en la app: sólo uids en true, sin «todos».
+function equipoDe(client) {
+  const src = client && client.equipo && typeof client.equipo === 'object' ? client.equipo : {};
+  const out = {};
+  Object.keys(src).sort().forEach(k => { if (k && k !== 'todos' && src[k] === true) out[k] = true; });
+  return out;
+}
+
 function resolveClient(sale, workspaceId, context, path, out) {
   const clientId = sale.client.clientId;
   const client = own(context.clients, clientId);
@@ -80,7 +90,7 @@ function resolveClient(sale, workspaceId, context, path, out) {
     out.push(issue('client.workspace_mismatch', `${path}.client.clientId`, 'El cliente pertenece a otro tablero que el de producción'));
     return null;
   }
-  return { id: clientId, name: client.name };
+  return { id: clientId, name: client.name, equipo: equipoDe(client) };
 }
 
 function resolveWorkspace(plan, context, path, out) {
@@ -156,6 +166,7 @@ function expandFichaLine(sale, line, lineIndex, context, out, resolved) {
       memberIds: uniqSorted(workspace.memberIds),
       clientId: client.id,
       clientName: client.name,
+      clientEquipo: client.equipo,
       startDate: line.inicio,
       sessionDate: x.fecha,
       deadline: x.fecha,
@@ -292,6 +303,7 @@ function expandLine(sale, line, lineIndex, context, out, resolved) {
         memberIds: uniqSorted(workspace.memberIds),
         clientId: client.id,
         clientName: client.name,
+        clientEquipo: client.equipo,
         sessionDate,
         deadline,
         strategy: plan.grouping.strategy,
@@ -321,6 +333,7 @@ function buildPackage(sale, key, items, eventId) {
     title: multi ? clip(`${first.clientName} · ${labels.join(' + ')}`) : first.title,
     client: first.clientName,
     clientId: first.clientId,
+    equipoCliente: { ...(first.clientEquipo || {}) },
     type: first.type,
     status: first.initialStatus,
     priority: items.reduce((best, i) => (PRIORITY_RANK[i.priority] > PRIORITY_RANK[best] ? i.priority : best), first.priority),
@@ -517,4 +530,4 @@ function diffPlan(plannedTasks, existingTasks) {
   return { entries, counts };
 }
 
-module.exports = { planSale, diffPlan, taskContent, contentFingerprint, isPristine, workItemsOf, isFichaTask, estimateWork, render };
+module.exports = { planSale, diffPlan, equipoDe, taskContent, contentFingerprint, isPristine, workItemsOf, isFichaTask, estimateWork, render };

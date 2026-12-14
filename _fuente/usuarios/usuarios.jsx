@@ -194,7 +194,7 @@ function Usuarios({ uid, showToast }) {
 
       {desactualizados.length > 0 && (
         <div className="usr-aviso" role="status">
-          <span>{desactualizados.length === 1 ? 'Una persona tiene' : `${desactualizados.length} personas tienen`} los permisos de antes. Ponelos al día para que les llegue lo nuevo de su rango, como «Gastar puntos».</span>
+          <span>{desactualizados.length === 1 ? 'Una persona tiene' : `${desactualizados.length} personas tienen`} los permisos de antes. Ponelos al día para que les llegue lo nuevo de su rango, como «Ver todos los clientes».</span>
           <button className="btn sm primary" disabled={guardando} onClick={() => aplicar({}, 'Permisos al día')}>Poner al día</button>
         </div>
       )}

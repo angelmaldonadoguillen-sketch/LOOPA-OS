@@ -22,6 +22,7 @@ const { todayInTimeZone } = require('./production-plan/dates');
 const Ficha = require('./production-plan/ficha');
 const Puntos = require('./production-plan/puntos');
 const { ids } = require('./production-plan/ids');
+const { equipoDe } = require('./production-plan/planner');
 
 const { COLLECTIONS } = core;
 const CONFIG = 'loopa_config';
@@ -449,7 +450,7 @@ async function loadContext(store, clientId, nowIso) {
   const clients = {};
   if (typeof clientId === 'string' && clientId && !clientId.includes('/')) {
     const c = await store.get('frame_clients', clientId);
-    if (c) clients[clientId] = { name: c.name, workspaceId: c.workspaceId };
+    if (c) clients[clientId] = { name: c.name, workspaceId: c.workspaceId, equipo: c.equipo };
   }
   return {
     today: todayInTimeZone(new Date(nowIso)),
@@ -706,6 +707,8 @@ function crearTarjetas(tx, { pedidoId, origen, nota, clientId, cliente, ws, inic
       title: clipT(`${cliente.name} · ${p.nombre}`),
       client: cliente.name,
       clientId,
+      // Clientes por equipo: la copia del equipo de la ficha (ver planner).
+      equipoCliente: equipoDe(cliente),
       type: tipoDe(p.tipo),
       status,
       priority: 'medium',

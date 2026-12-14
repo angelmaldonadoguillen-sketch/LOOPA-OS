@@ -132,3 +132,22 @@
 .fc-pedido-total b { font-size: 16px; }
 .fc-pedido-total b.falta { color: var(--danger); }
 .fc-pedido-total small { grid-column: 1 / -1; text-align: right; color: var(--text-muted); font-size: 11px; }
+
+/* Equipo del cliente (2026-12-14): quiénes del tablero lo ven y trabajan.
+   Fuera del equipo, la persona queda apagada; al sumarla se enciende. */
+.fc-equipo { display: flex; flex-wrap: wrap; gap: 6px; }
+.fc-persona { display: inline-flex; align-items: center; gap: 8px; padding: 4px 10px 4px 4px; border-radius: 999px; border: 1px solid var(--border); background: transparent; color: var(--text-dim); font-size: 12px; font-weight: 500; cursor: pointer; transition: background .18s ease, color .18s ease, border-color .18s ease; }
+.fc-persona > :first-child { filter: grayscale(1); opacity: .45; transition: filter .25s ease, opacity .25s ease, transform .25s cubic-bezier(.3,1.4,.5,1); }
+.fc-persona:hover:not(:disabled) { background: var(--surface-3); color: var(--text); }
+.fc-persona.es-dentro { background: var(--surface-3); border-color: transparent; color: var(--text); }
+.fc-persona.es-dentro > :first-child { filter: none; opacity: 1; transform: scale(1.06); }
+.fc-persona:disabled { cursor: default; }
+.fc-persona:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.fc-persona-nombre { max-width: 160px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fc-persona-marca { display: inline-flex; width: 0; opacity: 0; color: var(--accent); overflow: hidden; transition: width .2s ease, opacity .2s ease; }
+.fc-persona.es-dentro .fc-persona-marca { width: 11px; opacity: 1; }
+.fc-equipo-nota { margin: 10px 0 0; font-size: 12px; color: var(--text-muted); }
+@media (prefers-reduced-motion: reduce) {
+  .fc-persona, .fc-persona > :first-child, .fc-persona-marca { transition: none; }
+  .fc-persona.es-dentro > :first-child { transform: none; }
+}

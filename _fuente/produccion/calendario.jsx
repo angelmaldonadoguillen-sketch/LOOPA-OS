@@ -381,16 +381,54 @@ function useFuenteTablero(conexion, onError) {
       if (!vivo) return;
       setEstado(s => ({ ...s, base: { workspace, columnas, rutina, yo: { ...(yo || {}), uid } }, error: null }));
       const plano = (q) => q.docs.map(d => ({ ...d.data(), id: d.id }));
-      dejar.push(db.collection('frame_projects').where('workspaceId', '==', wsId)
-        .onSnapshot(q => { setPorTablero(plano(q)); setEstado(s => (s.cargando ? { ...s, cargando: false } : s)); }, caer));
-      // Las compartidas son un extra (como en FRAME): sin permiso, se ignoran.
-      // OJO: el SDK puede entregar primero una foto de su caché y DESPUÉS el
-      // rechazo; esa foto vieja pisaría a las tareas en vivo (en la mezcla
-      // gana la compartida). Al rechazarse, se vacía.
-      dejar.push(db.collection('frame_projects').where('viewerIds', 'array-contains', uid)
-        .onSnapshot(q => setCompartidas(plano(q)), e => { setCompartidas([]); if (!e || e.code !== 'permission-denied') caer(e); }));
-      dejar.push(db.collection('frame_clients').where('workspaceId', '==', wsId)
-        .onSnapshot(q => setClientesVivos(plano(q)), caer));
+      const cargado = () => setEstado(s => (s.cargando ? { ...s, cargando: false } : s));
+      // Clientes por equipo (2026-12-14): quien no ve todos los clientes pide
+      // sólo lo de su equipo. Mientras las reglas nuevas no estén publicadas,
+      // la consulta de siempre anda; cuando la rechazan, se pasa a la del
+      // equipo y se recuerda (la misma marca que usa el tablero).
+      const clave = `axioma_solo_equipo_${uid}`;
+      const verTodos = () => { const e = LoopaPermisos.estado(); return e.esDueno || e.permisos.todosClientes === true; };
+      const recordado = (() => { try { return localStorage.getItem(clave) === '1'; } catch (e) { return false; } })();
+      const negado = (e) => {
+        const p = LoopaPermisos.estado();
+        if (!e || e.code !== 'permission-denied' || !p.listo || verTodos()) return false;
+        try { localStorage.setItem(clave, '1'); } catch (x) { /* sin almacenamiento */ }
+        return true;
+      };
+      const lecturas = [];
+      dejar.push(() => lecturas.splice(0).forEach(f => f()));
+      let filtrando = false;
+      const montar = (filtrar) => {
+        if (!vivo) return;
+        filtrando = filtrar;
+        lecturas.splice(0).forEach(f => f());
+        const porWs = db.collection('frame_projects').where('workspaceId', '==', wsId);
+        const aEquipo = (e) => { if (!filtrando && negado(e)) montar(true); else caer(e); };
+        if (!filtrar) {
+          lecturas.push(porWs.onSnapshot(q => { setPorTablero(plano(q)); cargado(); }, aEquipo));
+          // Las compartidas son un extra (como en FRAME): sin permiso, se ignoran.
+          // OJO: el SDK puede entregar primero una foto de su caché y DESPUÉS el
+          // rechazo; esa foto vieja pisaría a las tareas en vivo (en la mezcla
+          // gana la compartida). Al rechazarse, se vacía.
+          lecturas.push(db.collection('frame_projects').where('viewerIds', 'array-contains', uid)
+            .onSnapshot(q => setCompartidas(plano(q)), e => { setCompartidas([]); if (!e || e.code !== 'permission-denied') caer(e); }));
+          lecturas.push(db.collection('frame_clients').where('workspaceId', '==', wsId)
+            .onSnapshot(q => setClientesVivos(plano(q)), aEquipo));
+          return;
+        }
+        // Las de mis clientes y las que no son de un cliente.
+        const partes = [null, null];
+        [porWs.where(`equipoCliente.${uid}`, '==', true), porWs.where('equipoCliente.todos', '==', true)].forEach((q, i) => {
+          lecturas.push(q.onSnapshot(s => {
+            partes[i] = plano(s);
+            if (partes.every(Boolean)) { setPorTablero([...new Map([...partes[0], ...partes[1]].map(t => [t.id, t])).values()]); cargado(); }
+          }, caer));
+        });
+        setCompartidas([]);
+        lecturas.push(db.collection('frame_clients').where('workspaceId', '==', wsId).where(`equipo.${uid}`, '==', true)
+          .onSnapshot(q => setClientesVivos(plano(q)), caer));
+      };
+      montar(recordado && !verTodos());
     })().catch(err => { if (vivo) setEstado({ cargando: false, base: null, error: (err && err.message) || 'No se pudo leer el tablero.' }); });
     return () => { vivo = false; dejar.forEach(f => f()); };
   }, [uid]);

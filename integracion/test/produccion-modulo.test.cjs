@@ -117,8 +117,10 @@ test('el módulo no depende de globales de FRAME ni escribe datos', () => {
   // Lee sólo lo del tablero de producción.
   const colecciones = [...new Set([...hook.matchAll(/collection\('([^']+)'\)/g)].map(m => m[1]))].sort();
   assert.deepEqual(colecciones, ['activity', 'config', 'frame_clients', 'frame_projects', 'frame_users', 'frame_workspaces', 'loopa_config'].sort());
-  // localStorage sólo para la bandera (2) y la preferencia de vista (1).
-  assert.equal((src.match(/localStorage\.setItem\(/g) || []).length, 3, 'sólo bandera y vista preferida');
+  // localStorage sólo para la bandera (2), la preferencia de vista (1) y la
+  // marca de que las reglas ya filtran por equipo (1, clientes por equipo).
+  assert.equal((src.match(/localStorage\.setItem\(/g) || []).length, 4, 'sólo bandera, vista preferida y marca de equipo');
+  assert.match(src, /localStorage\.setItem\(clave, '1'\)/, 'la marca de equipo');
   assert.match(src, /los cambios no se guardan/, 'la edición de ejemplo avisa que no persiste');
 });
 

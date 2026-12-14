@@ -56,11 +56,11 @@ const LEGACY_TASK = {
 // Rangos (2026-12-10): los permisos de cada uno van copiados en su perfil.
 // Los usuarios de ejemplo de siempre tienen todos, así sus pruebas siguen
 // midiendo lo mismo que antes; las cuentas de las pruebas de rangos, lo suyo.
-const PERMISOS_IDS = ['crearTareas', 'borrarTareas', 'configTablero', 'clientes', 'portal', 'puntos', 'tableros', 'ventas', 'productos', 'resultados', 'metricas', 'gastos', 'configComercial'];
+const PERMISOS_IDS = ['todosClientes', 'crearTareas', 'borrarTareas', 'configTablero', 'clientes', 'portal', 'puntos', 'tableros', 'ventas', 'productos', 'resultados', 'metricas', 'gastos', 'configComercial'];
 const PERM = (ids) => Object.fromEntries(PERMISOS_IDS.map(id => [id, ids.includes(id)]));
 const CON_TODO = { rango: 'coordinador', permisos: PERM(PERMISOS_IDS) };
 const COLAB = PERM(['crearTareas']);
-const COORD = PERM(['crearTareas', 'borrarTareas', 'configTablero', 'clientes', 'portal', 'puntos', 'tableros']);
+const COORD = PERM(['todosClientes', 'crearTareas', 'borrarTareas', 'configTablero', 'clientes', 'portal', 'puntos', 'tableros']);
 
 async function seed() {
   await env.clearFirestore();
@@ -488,7 +488,7 @@ async function sembrarRangos() {
     await put('frame_users', 'colab', { status: 'active', name: 'Colaboradora', rango: 'colaborador', permisos: COLAB });
     await put('frame_users', 'coord', { status: 'active', name: 'Coordinador', rango: 'coordinador', permisos: COORD });
     await put('frame_users', 'viejo', { status: 'active', name: 'Cuenta de antes de los rangos' });
-    await put('frame_users', 'papelera', { status: 'active', name: 'Sólo papelera', rango: 'coordinador', permisos: PERM(['borrarTareas']) });
+    await put('frame_users', 'papelera', { status: 'active', name: 'Sólo papelera', rango: 'coordinador', permisos: PERM(['borrarTareas', 'todosClientes']) });
     await put('frame_users', 'portalista', { status: 'active', name: 'Sólo portal', rango: 'comercial', permisos: PERM(['portal']) });
     await put('frame_users', 'vend', { status: 'active', name: 'Vende y ve resultados', rango: 'comercial', permisos: PERM(['ventas', 'resultados']) });
     await put('frame_users', 'vend2', { status: 'active', name: 'Vende y lleva gastos', rango: 'comercial', permisos: PERM(['ventas', 'gastos']) });
@@ -496,15 +496,16 @@ async function sembrarRangos() {
     await put('frame_workspaces', 'wsR', { name: 'Equipo', kind: 'team', ownerId: 'coord', memberIds: EQUIPO_R });
     await put('frame_workspaces', 'wsC', { name: 'De la colaboradora', kind: 'team', ownerId: 'colab', memberIds: ['colab'] });
     await put('frame_workspaces', 'wsP', { name: 'Mi tablero', kind: 'personal', ownerId: 'colab', memberIds: ['colab'] });
-    await put('frame_projects', 'tR', { ...MANUAL_TASK, id: 'tR', workspaceId: 'wsR', workspaceIds: ['wsR'], viewerIds: EQUIPO_R });
-    await put('frame_trash', 'tBorrada', { ...MANUAL_TASK, id: 'tBorrada', workspaceId: 'wsR', workspaceIds: ['wsR'], viewerIds: EQUIPO_R, deletedAt: '2026-12-09T10:00:00.000Z' });
+    // Tarjetas sin cliente: abiertas a todo el tablero (clientes por equipo).
+    await put('frame_projects', 'tR', { ...MANUAL_TASK, id: 'tR', workspaceId: 'wsR', workspaceIds: ['wsR'], viewerIds: EQUIPO_R, equipoCliente: { todos: true } });
+    await put('frame_trash', 'tBorrada', { ...MANUAL_TASK, id: 'tBorrada', workspaceId: 'wsR', workspaceIds: ['wsR'], viewerIds: EQUIPO_R, equipoCliente: { todos: true }, deletedAt: '2026-12-09T10:00:00.000Z' });
     await put('frame_workspaces/wsR/config', 'kanban_columns', { columns: [{ id: 'briefing', label: 'Brief' }] });
     await put('frame_workspaces/wsR/config', 'daily_routine', { tasks: [{ id: 'r1', text: 'Responder mensajes' }], today: { date: '2026-12-10', checks: {} }, history: [], config: { carryOver: false } });
     await put('frame_workspaces/wsP/config', 'display_settings', { previewFields: { client: true } });
-    await put('frame_clients', 'cR', { id: 'cR', name: 'Cliente del equipo', workspaceId: 'wsR' });
+    await put('frame_clients', 'cR', { id: 'cR', name: 'Cliente del equipo', workspaceId: 'wsR', equipo: { portalista: true } });
   });
 }
-const nuevaR = (id) => ({ title: 'Nueva', status: 'briefing', checklist: [], workspaceId: 'wsR', workspaceIds: ['wsR'], viewerIds: EQUIPO_R, id });
+const nuevaR = (id) => ({ title: 'Nueva', status: 'briefing', checklist: [], workspaceId: 'wsR', workspaceIds: ['wsR'], viewerIds: EQUIPO_R, equipoCliente: { todos: true }, id });
 
 test('rangos: todos trabajan las tarjetas; crear y borrar según el permiso', { skip }, async () => {
   await sembrarRangos();
@@ -612,7 +613,7 @@ test('puntos (ADR-0005): el saldo lo ven quien vende o gasta puntos y lo escribe
     const db = ctx.firestore();
     await fsMod.setDoc(fsMod.doc(db, 'loopa_points', 'cR'), { clientId: 'cR', saldo: 100, lotes: [], version: 1 });
     await fsMod.setDoc(fsMod.doc(db, 'loopa_point_moves', 'm1'), { id: 'm1', clientId: 'cR', tipo: 'compra', puntos: 100, saldo: 100 });
-    await fsMod.setDoc(fsMod.doc(db, 'frame_projects', 'tPts'), { ...MANUAL_TASK, id: 'tPts', workspaceId: 'wsR', workspaceIds: ['wsR'], viewerIds: EQUIPO_R,
+    await fsMod.setDoc(fsMod.doc(db, 'frame_projects', 'tPts'), { ...MANUAL_TASK, id: 'tPts', workspaceId: 'wsR', workspaceIds: ['wsR'], viewerIds: EQUIPO_R, equipoCliente: { todos: true },
       modalidad: { tipo: 'puntos', pedidoId: 'p1', puntos: 20 } });
   });
   await ok(fsMod.getDoc(ref(as('coord'), 'loopa_points', 'cR')), 'quien gasta puntos ve el saldo');
@@ -630,4 +631,97 @@ test('puntos (ADR-0005): el saldo lo ven quien vende o gasta puntos y lo escribe
   await no(fsMod.updateDoc(t('coord'), { modalidad: fsMod.deleteField() }), 'ni se quita');
   await no(fsMod.deleteDoc(t('coord')), 'con «Borrar tarjetas» igual no se borra');
   await ok(fsMod.updateDoc(t('coord'), { status: 'archived' }), 'se archiva');
+});
+
+// ── Clientes por equipo (2026-12-14) ──────────────────────────────
+// Estar en el tablero ya no alcanza: cada uno ve los clientes de cuyo equipo
+// forma parte, salvo quien tiene «Ver todos los clientes».
+async function sembrarEquipos() {
+  await sembrarRangos();
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    const put = (c, id, d) => fsMod.setDoc(fsMod.doc(db, c, id), d);
+    await put('frame_users', 'colab2', { status: 'active', name: 'Colaborador 2', rango: 'colaborador', permisos: COLAB });
+    await put('frame_users', 'colabCli', { status: 'active', name: 'Colaborador con fichas', rango: 'colaborador', permisos: PERM(['crearTareas', 'clientes']) });
+    const miembros = ['coord', 'colab', 'colab2', 'colabCli'];
+    await put('frame_workspaces', 'wsE', { name: 'Producción', kind: 'team', ownerId: 'coord', memberIds: miembros });
+    await put('frame_clients', 'cA', { id: 'cA', name: 'Café Aurora', workspaceId: 'wsE', equipo: { colab: true } });
+    await put('frame_clients', 'cB', { id: 'cB', name: 'Ferretería Sol', workspaceId: 'wsE', equipo: { colab2: true } });
+    const base = { ...MANUAL_TASK, workspaceId: 'wsE', workspaceIds: ['wsE'], viewerIds: miembros };
+    await put('frame_projects', 'tA', { ...base, id: 'tA', client: 'Café Aurora', clientId: 'cA', equipoCliente: { colab: true } });
+    await put('frame_projects', 'tB', { ...base, id: 'tB', client: 'Ferretería Sol', clientId: 'cB', equipoCliente: { colab2: true } });
+    await put('frame_projects', 'tI', { ...base, id: 'tI', client: 'Interno', equipoCliente: { todos: true } });
+    // Todavía sin la copia del equipo (la completa la app de quien ve todo).
+    await put('frame_projects', 'tN', { ...base, id: 'tN', client: 'Café Aurora', clientId: 'cA' });
+    await put('frame_projects/tB/comments', 'k1', { id: 'k1', userId: 'colab2', text: 'Listo', at: '2026-12-14' });
+    await put('frame_trash', 'tX', { ...base, id: 'tX', client: 'Ferretería Sol', clientId: 'cB', deletedAt: '2026-12-13T10:00:00.000Z' });
+  });
+}
+const enE = (db, ...filtros) => fsMod.getDocs(fsMod.query(fsMod.collection(db, 'frame_projects'), fsMod.where('workspaceId', '==', 'wsE'), ...filtros));
+const ids = (snap) => snap.docs.map(d => d.id).sort();
+
+test('clientes por equipo: cada uno ve las tarjetas de sus clientes y las sin cliente', { skip }, async () => {
+  await sembrarEquipos();
+  const t = (uid, id) => ref(as(uid), 'frame_projects', id);
+  await ok(fsMod.getDoc(t('colab', 'tA')), 'colab ve la tarjeta de su cliente');
+  await no(fsMod.getDoc(t('colab', 'tB')), 'no la de otro cliente');
+  await ok(fsMod.getDoc(t('colab', 'tI')), 'sí la que no es de un cliente');
+  await no(fsMod.getDoc(t('colab', 'tN')), 'una sin la copia del equipo, todavía no');
+  await ok(fsMod.getDoc(t('coord', 'tB')), 'quien ve todos, ve todas');
+  await ok(fsMod.getDoc(t('coord', 'tN')), 'también las sin copia');
+  // Consultas: las de la app según quién es.
+  await no(enE(as('colab')), 'colab no puede pedir el tablero entero');
+  await ok(enE(as('colab'), fsMod.where('equipoCliente.colab', '==', true)), 'pide las de sus clientes');
+  assert.deepEqual(ids(await enE(as('colab'), fsMod.where('equipoCliente.colab', '==', true))), ['tA']);
+  assert.deepEqual(ids(await enE(as('colab'), fsMod.where('equipoCliente.todos', '==', true))), ['tI']);
+  await no(enE(as('colab'), fsMod.where('equipoCliente.colab2', '==', true)), 'ni las del equipo de otro');
+  assert.deepEqual(ids(await enE(as('coord'))), ['tA', 'tB', 'tI', 'tN']);
+  // La bandeja: varios tableros a la vez.
+  await ok(fsMod.getDocs(fsMod.query(fsMod.collection(as('colab'), 'frame_projects'), fsMod.where('workspaceId', 'in', ['wsE', 'wsC']), fsMod.where('equipoCliente.colab', '==', true))), 'la bandeja con varios tableros');
+  // Lo de adentro de la tarjeta sigue a la tarjeta.
+  await no(fsMod.getDocs(fsMod.collection(as('colab'), 'frame_projects/tB/comments')), 'colab no lee comentarios de otro cliente');
+  await ok(fsMod.getDocs(fsMod.collection(as('colab2'), 'frame_projects/tB/comments')), 'colab2 sí');
+});
+
+test('clientes por equipo: fichas, papelera y escribir', { skip }, async () => {
+  await sembrarEquipos();
+  const fichas = (uid, ...f) => fsMod.getDocs(fsMod.query(fsMod.collection(as(uid), 'frame_clients'), fsMod.where('workspaceId', '==', 'wsE'), ...f));
+  await ok(fsMod.getDoc(ref(as('colab'), 'frame_clients', 'cA')), 'colab ve la ficha de su cliente');
+  await no(fsMod.getDoc(ref(as('colab'), 'frame_clients', 'cB')), 'no la de otro');
+  await no(fichas('colab'), 'ni pide todas');
+  assert.deepEqual(ids(await fichas('colab', fsMod.where('equipo.colab', '==', true))), ['cA']);
+  assert.deepEqual(ids(await fichas('coord')), ['cA', 'cB']);
+  // Papelera: mezcla clientes, es de quien ve todos.
+  const papelera = (uid) => fsMod.getDocs(fsMod.query(fsMod.collection(as(uid), 'frame_trash'), fsMod.where('workspaceId', '==', 'wsE')));
+  await no(papelera('colab'), 'colab no lee la papelera');
+  await ok(papelera('coord'), 'coord sí');
+  // Trabajar: sólo lo que uno ve.
+  const t = (uid, id) => ref(as(uid), 'frame_projects', id);
+  await ok(fsMod.updateDoc(t('colab', 'tA'), { status: 'producing' }), 'colab trabaja la de su cliente');
+  await no(fsMod.updateDoc(t('colab', 'tB'), { status: 'producing' }), 'no la de otro');
+  await no(fsMod.updateDoc(t('colab', 'tA'), { equipoCliente: { colab: true, colab2: true } }), 'la copia del equipo no se inventa');
+  await no(fsMod.updateDoc(t('colab', 'tA'), { equipoCliente: { todos: true } }), 'ni se abre');
+  // Crear: para un cliente que uno ve, con la copia correcta.
+  const nueva = (id, extra) => ({ ...MANUAL_TASK, id, workspaceId: 'wsE', workspaceIds: ['wsE'], viewerIds: ['coord', 'colab', 'colab2', 'colabCli'], ...extra });
+  await ok(fsMod.setDoc(t('colab', 'n1'), nueva('n1', { client: 'Café Aurora', clientId: 'cA', equipoCliente: { colab: true } })), 'para su cliente');
+  await ok(fsMod.setDoc(t('colab', 'n2'), nueva('n2', { client: 'Interno', equipoCliente: { todos: true } })), 'sin cliente');
+  await no(fsMod.setDoc(t('colab', 'n3'), nueva('n3', { client: 'Ferretería Sol', clientId: 'cB', equipoCliente: { colab2: true } })), 'no para otro cliente');
+  await no(fsMod.setDoc(t('colab', 'n4'), nueva('n4', { client: 'Café Aurora', clientId: 'cA', equipoCliente: { colab: true, colab2: true } })), 'ni con una copia inventada');
+  await no(fsMod.setDoc(t('colab', 'n5'), nueva('n5', { client: 'Interno' })), 'sin la copia no la vería: se rechaza');
+  await ok(fsMod.setDoc(t('coord', 'n6'), nueva('n6', { client: 'Interno' })), 'quien ve todos crea como antes');
+  // Cambiar el equipo de un cliente y sus tarjetas, en un lote.
+  const db = as('coord');
+  const lote = fsMod.writeBatch(db);
+  lote.update(fsMod.doc(db, 'frame_clients', 'cA'), { equipo: { colab: true, colab2: true } });
+  lote.update(fsMod.doc(db, 'frame_projects', 'tA'), { equipoCliente: { colab: true, colab2: true } });
+  lote.update(fsMod.doc(db, 'frame_projects', 'tN'), { equipoCliente: { colab: true, colab2: true } });
+  await ok(lote.commit(), 'el equipo y sus tarjetas, juntos');
+  await ok(fsMod.getDoc(t('colab2', 'tA')), 'colab2 ya la ve');
+  await ok(fsMod.getDoc(t('colab', 'tN')), 'y la que no tenía copia, también');
+  await no(fsMod.updateDoc(t('coord', 'tB'), { equipoCliente: { coord: true } }), 'ni quien ve todos pone una copia distinta');
+  // Fichas: el equipo no lleva la clave reservada; quien no ve todos se incluye.
+  await no(fsMod.updateDoc(ref(as('coord'), 'frame_clients', 'cB'), { equipo: { todos: true } }), '«todos» no es un uid');
+  await ok(fsMod.setDoc(ref(as('colabCli'), 'frame_clients', 'cC'), { id: 'cC', name: 'Nuevo', workspaceId: 'wsE', equipo: { colabCli: true } }), 'crea una ficha y queda en su equipo');
+  await no(fsMod.setDoc(ref(as('colabCli'), 'frame_clients', 'cD'), { id: 'cD', name: 'Otro', workspaceId: 'wsE' }), 'una que no vería, no');
+  await no(fsMod.updateDoc(ref(as('colabCli'), 'frame_clients', 'cB'), { equipo: { colab2: true, colabCli: true } }), 'no se suma a un cliente que no ve');
 });

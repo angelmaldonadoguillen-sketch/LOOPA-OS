@@ -217,7 +217,8 @@ const LoopaProduccionReal = require('../../_fuente/produccion/datos-reales.js');
 const TABLERO = 'ws-loopa-produccion';
 
 // Lo mismo que useFuenteTablero (calendario.jsx), con el SDK modular.
-async function leerTablero(s, uid) {
+// `equipo`: como quien no ve todos los clientes (consultas por su equipo).
+async function leerTablero(s, uid, { equipo = false } = {}) {
   const g = async (...p) => { const d = await fb.fs.getDoc(fb.fs.doc(s.db, ...p)); return d.exists() ? { id: d.id, ...d.data() } : null; };
   const lista = async (q) => (await fb.fs.getDocs(q)).docs.map(d => ({ ...d.data(), id: d.id }));
   const col = fb.fs.collection(s.db, 'frame_projects');
@@ -226,8 +227,12 @@ async function leerTablero(s, uid) {
     columnas: await g('frame_workspaces', TABLERO, 'config', 'kanban_columns'),
     rutina: await g('frame_workspaces', TABLERO, 'config', 'daily_routine'),
     yo: { ...(await g('frame_users', uid)), uid },
-    clientes: await lista(fb.fs.query(fb.fs.collection(s.db, 'frame_clients'), fb.fs.where('workspaceId', '==', TABLERO))),
-    porTablero: await lista(fb.fs.query(col, fb.fs.where('workspaceId', '==', TABLERO))),
+    clientes: await lista(fb.fs.query(fb.fs.collection(s.db, 'frame_clients'), fb.fs.where('workspaceId', '==', TABLERO),
+      ...(equipo ? [fb.fs.where(`equipo.${uid}`, '==', true)] : []))),
+    porTablero: equipo
+      ? [...await lista(fb.fs.query(col, fb.fs.where('workspaceId', '==', TABLERO), fb.fs.where(`equipoCliente.${uid}`, '==', true))),
+        ...await lista(fb.fs.query(col, fb.fs.where('workspaceId', '==', TABLERO), fb.fs.where('equipoCliente.todos', '==', true)))]
+      : await lista(fb.fs.query(col, fb.fs.where('workspaceId', '==', TABLERO))),
     // Como FRAME y el hook: con las reglas v2 esta consulta se rechaza
     // (permission-denied) y se ignora; las tareas entran por el tablero.
     compartidas: await lista(fb.fs.query(col, fb.fs.where('viewerIds', 'array-contains', uid))).catch(e => { if (e.code !== 'permission-denied') throw e; return []; }),
@@ -301,8 +306,26 @@ test('Producción: alguien del tablero que NO es comercial usa Producción, pero
   await preparar();
   const s = await sesion(OTRO);
   t.after(s.cerrar);
-  const d = await leerTablero(s, OTRO.uid);
-  assert.ok(d.tareas.length > 0, 've las tareas del tablero');
+  // Clientes por equipo (2026-12-14): un Colaborador no ve todos los
+  // clientes. Sin equipo, pedir el tablero entero se rechaza.
+  const col = fb.fs.collection(s.db, 'frame_projects');
+  const entero = await fb.fs.getDocs(fb.fs.query(col, fb.fs.where('workspaceId', '==', TABLERO))).then(() => 'ok', e => e.code);
+  assert.equal(entero, 'permission-denied', 'sin «Ver todos los clientes» no pide el tablero entero');
+  // El Dueño lo suma al equipo de un cliente y el tablero de quien ve todo
+  // completa la copia del equipo en las tarjetas (LoopaPermisos).
+  const LoopaPermisos = require('../../_fuente/datos/permisos.js');
+  const fichas = (await adb.collection('frame_clients').where('workspaceId', '==', TABLERO).get()).docs.map(x => ({ ...x.data(), id: x.id }));
+  const suyo = fichas.find(c => c.id === 'fc-mig-aurora') || fichas[0];
+  suyo.equipo = { [OTRO.uid]: true };
+  await adb.doc(`frame_clients/${suyo.id}`).update({ equipo: suyo.equipo });
+  const tarjetas = (await adb.collection('frame_projects').where('workspaceId', '==', TABLERO).get()).docs.map(x => ({ ...x.data(), id: x.id }));
+  for (const c of LoopaPermisos.tarjetasAReconciliar(tarjetas, fichas, TABLERO)) await adb.doc(`frame_projects/${c.id}`).update({ equipoCliente: c.equipoCliente });
+  const d = await leerTablero(s, OTRO.uid, { equipo: true });
+  assert.ok(d.tareas.length > 0, 've las tareas de su cliente');
+  const vistas = (await fb.fs.getDocs(fb.fs.query(col, fb.fs.where('workspaceId', '==', TABLERO), fb.fs.where(`equipoCliente.${OTRO.uid}`, '==', true)))).docs.map(x => x.data());
+  assert.ok(vistas.length > 0 && vistas.every(x => LoopaPermisos.equipoDeTarjeta(x, fichas, { wsId: TABLERO, completo: true })[OTRO.uid] === true), 'y sólo las de su cliente');
+  const otraFicha = fichas.find(c => c.id !== suyo.id);
+  if (otraFicha) assert.equal(await fb.fs.getDoc(fb.fs.doc(s.db, 'frame_clients', otraFicha.id)).then(() => 'ok', e => e.code), 'permission-denied', 'la ficha de otro cliente no se lee');
   const cfg = await fb.fs.getDoc(fb.fs.doc(s.db, 'loopa_config', 'production')).then(x => x.exists(), e => e.code);
   assert.equal(cfg, true, 'lee qué tablero es el de producción');
   const ventas = await fb.fs.getDocs(fb.fs.collection(s.db, 'loopa_sales')).then(() => 'ok', e => e.code);

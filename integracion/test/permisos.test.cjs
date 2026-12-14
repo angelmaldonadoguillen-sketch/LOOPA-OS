@@ -142,3 +142,71 @@ test('Producción: todos trabajan las tarjetas; borrar, crear y configurar depen
   assert.match(rutina, /const RoutineWidget = \(\{ workspaceId, enBarra = false, puedeEditar = true \}\) => \{/);
   assert.match(rutina, /\) : puedeEditar && \(\n\s*<button\n\s*onClick=\{\(\) => \{ setEditMode\(true\);/);
 });
+
+// ── Clientes por equipo (2026-12-14) ──────────────────────────────
+test('«Ver todos los clientes»: Comercial y Coordinador sí, Colaborador no', () => {
+  assert.ok(P.IDS.includes('todosClientes'));
+  assert.equal(P.TABLA_INICIAL.comercial.todosClientes, true);
+  assert.equal(P.TABLA_INICIAL.coordinador.todosClientes, true);
+  assert.equal(P.TABLA_INICIAL.colaborador.todosClientes, false);
+  // Una copia guardada de antes no lo trae: queda apagado hasta «Poner al día».
+  const viejo = P.resolver({ rango: 'coordinador', permisos: { crearTareas: true } }, null);
+  assert.equal(viejo.permisos.todosClientes, false);
+  const pendientes = P.perfilesAActualizar([{ id: 'u1', status: 'active', rango: 'coordinador', permisos: { ...P.TABLA_INICIAL.coordinador, todosClientes: false } }], null);
+  assert.deepEqual(pendientes.map(p => [p.id, p.permisos.todosClientes]), [['u1', true]]);
+});
+
+test('equipoDe y mismoEquipo: sólo uids en true, sin la clave reservada', () => {
+  assert.deepEqual(P.equipoDe({ equipo: { b: true, a: true, x: false, todos: true } }), { a: true, b: true });
+  assert.deepEqual(P.equipoDe({}), {});
+  assert.equal(P.mismoEquipo({ a: true, b: true }, { b: true, a: true }), true);
+  assert.equal(P.mismoEquipo({ a: true }, { a: true, b: true }), false);
+  assert.equal(P.mismoEquipo({ a: true, b: false }, { a: true }), false);
+  assert.equal(P.mismoEquipo(undefined, {}), false);
+  assert.equal(P.mismoEquipo({}, {}), true);
+});
+
+test('equipoDeTarjeta: por clientId, por nombre en el tablero o abierta', () => {
+  const fichas = [
+    { id: 'c1', name: 'Café Aurora', workspaceId: 'ws1', equipo: { u1: true } },
+    { id: 'c2', name: 'Ferretería Sol', workspaceId: 'ws1', equipo: { u2: true, u3: true } },
+    { id: 'c3', name: 'Ferretería Sol', workspaceId: 'ws1', equipo: { u4: true } },
+    { id: 'c4', name: 'Sin equipo', workspaceId: 'ws1' },
+  ];
+  const o = { wsId: 'ws1', completo: true };
+  assert.deepEqual(P.equipoDeTarjeta({ clientId: 'c1', client: 'Otro', workspaceId: 'ws1' }, fichas, o), { u1: true });
+  assert.deepEqual(P.equipoDeTarjeta({ client: 'Ferretería Sol', workspaceId: 'ws1' }, fichas, o), { u2: true, u3: true, u4: true });
+  assert.deepEqual(P.equipoDeTarjeta({ client: 'Sin equipo', workspaceId: 'ws1' }, fichas, o), {});
+  assert.deepEqual(P.equipoDeTarjeta({ client: ' café aurora ', workspaceId: 'ws1' }, fichas, o), { u1: true }, 'como la ficha: sin mayúsculas ni espacios');
+  assert.deepEqual(P.equipoDeTarjeta({ client: 'Interno', workspaceId: 'ws1' }, fichas, o), { todos: true });
+  assert.deepEqual(P.equipoDeTarjeta({ workspaceId: 'ws1' }, fichas, o), { todos: true });
+  // Lo que no se puede saber no se toca.
+  assert.equal(P.equipoDeTarjeta({ clientId: 'cX', workspaceId: 'ws1' }, fichas, o), null);
+  assert.equal(P.equipoDeTarjeta({ client: 'Interno', workspaceId: 'ws1' }, fichas, { wsId: 'ws1', completo: false }), null);
+  assert.equal(P.equipoDeTarjeta({ client: 'Café Aurora', workspaceId: 'ws2' }, fichas, o), null);
+});
+
+test('tarjetasAReconciliar: sólo las del tablero con la copia distinta', () => {
+  const fichas = [{ id: 'c1', name: 'Café Aurora', workspaceId: 'ws1', equipo: { u1: true } }];
+  const tarjetas = [
+    { id: 't1', clientId: 'c1', workspaceId: 'ws1' },
+    { id: 't2', clientId: 'c1', workspaceId: 'ws1', equipoCliente: { u1: true } },
+    { id: 't3', client: 'Interno', workspaceId: 'ws1', equipoCliente: { u1: true } },
+    { id: 't4', client: 'Café Aurora', workspaceId: 'ws2' },
+  ];
+  assert.deepEqual(P.tarjetasAReconciliar(tarjetas, fichas, 'ws1'), [
+    { id: 't1', equipoCliente: { u1: true } },
+    { id: 't3', equipoCliente: { todos: true } },
+  ]);
+});
+
+test('veTarjeta y veFicha: como las reglas', () => {
+  assert.equal(P.veTarjeta({ equipoCliente: { u1: true } }, 'u1', false), true);
+  assert.equal(P.veTarjeta({ equipoCliente: { u1: true } }, 'u2', false), false);
+  assert.equal(P.veTarjeta({ equipoCliente: { todos: true } }, 'u2', false), true);
+  assert.equal(P.veTarjeta({}, 'u2', false), false);
+  assert.equal(P.veTarjeta({}, 'u2', true), true);
+  assert.equal(P.veFicha({ equipo: { u1: true } }, 'u1', false), true);
+  assert.equal(P.veFicha({}, 'u1', false), false);
+  assert.equal(P.veFicha({}, 'u1', true), true);
+});

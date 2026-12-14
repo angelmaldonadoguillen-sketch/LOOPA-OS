@@ -14,6 +14,10 @@
 //   frame_users/{uid}        rango + permisos (copia de la fila de su rango)
 //                            cada uno lee el suyo; así nadie más necesita
 //                            leer la tabla.
+//   frame_clients/{id}       equipo: {uid: true}, quién trabaja ese cliente.
+//   frame_projects/{id}      equipoCliente: copia del equipo de su cliente
+//                            ({todos: true} si no es de un cliente). Con
+//                            eso las reglas filtran las consultas.
 //   loopa_config/access      commercialUids: quién tiene acceso a ventas.
 //                            Lo exigen las reglas y el servidor desde antes;
 //                            se recalcula con el permiso «ventas».
@@ -40,6 +44,9 @@ const LoopaPermisos = (function () {
 
   // `requiere`: sólo tiene efecto si el rango también tiene ese permiso.
   const PERMISOS = [
+    // Clientes por equipo (2026-12-14): sin este permiso, cada uno ve sólo
+    // los clientes de cuyo equipo forma parte.
+    { id: 'todosClientes', grupo: 'produccion', label: 'Ver todos los clientes', desc: 'Sin esto, ve sólo los clientes de cuyo equipo forma parte.' },
     { id: 'crearTareas', grupo: 'produccion', label: 'Crear tareas', desc: 'Tareas nuevas en sus tableros, también duplicando.' },
     { id: 'borrarTareas', grupo: 'produccion', label: 'Borrar tarjetas', desc: 'Mandarlas a la papelera, restaurarlas y vaciarla.' },
     { id: 'configTablero', grupo: 'produccion', label: 'Configurar el tablero', desc: 'Columnas, tipos de tarjeta, campos visibles y rutina.' },
@@ -63,8 +70,8 @@ const LoopaPermisos = (function () {
 
   const fila = (ids) => Object.fromEntries(IDS.map(id => [id, ids.includes(id)]));
   const TABLA_INICIAL = {
-    comercial: fila(['crearTareas', 'clientes', 'portal', 'puntos', 'ventas', 'resultados', 'metricas']),
-    coordinador: fila(['crearTareas', 'borrarTareas', 'configTablero', 'clientes', 'portal', 'puntos', 'tableros']),
+    comercial: fila(['todosClientes', 'crearTareas', 'clientes', 'portal', 'puntos', 'ventas', 'resultados', 'metricas']),
+    coordinador: fila(['todosClientes', 'crearTareas', 'borrarTareas', 'configTablero', 'clientes', 'portal', 'puntos', 'tableros']),
     colaborador: fila(['crearTareas']),
   };
   const TODOS = fila(IDS);
@@ -139,6 +146,63 @@ const LoopaPermisos = (function () {
     return x.every((v, i) => v === y[i]);
   }
 
+  // ── Clientes por equipo (2026-12-14) ──────────────────────────
+  // El equipo de una ficha: sólo uids con true; «todos» es una clave
+  // reservada de las tarjetas.
+  const ABIERTA = 'todos';
+  function equipoDe(cliente) {
+    const src = cliente && cliente.equipo && typeof cliente.equipo === 'object' ? cliente.equipo : {};
+    const out = {};
+    Object.keys(src).sort().forEach(k => { if (k && k !== ABIERTA && src[k] === true) out[k] = true; });
+    return out;
+  }
+  // Iguales para las reglas: las mismas claves, todas en true.
+  function mismoEquipo(a, b) {
+    const llaves = (m) => (m && typeof m === 'object' && !Array.isArray(m) && Object.keys(m).every(k => m[k] === true)
+      ? Object.keys(m).sort() : null);
+    const x = llaves(a), y = llaves(b);
+    return !!x && !!y && x.length === y.length && x.every((k, i) => k === y[i]);
+  }
+  // La copia que tiene que llevar una tarjeta (equipoCliente):
+  //   · con clientId, el equipo de esa ficha;
+  //   · sin clientId, el de la ficha del tablero con ese nombre (las
+  //     tarjetas hechas a mano se enlazan por nombre); si hay varias, la
+  //     unión;
+  //   · si no es de ningún cliente, {todos: true}.
+  // `clientes` son las fichas de UN tablero (`wsId`). Si la lista no es
+  // completa (quien no ve todos sólo recibe las suyas) o la tarjeta es de
+  // otro tablero, lo que no se puede saber da null: no se toca.
+  function equipoDeTarjeta(t, clientes, { wsId, completo } = {}) {
+    if (!t) return null;
+    const lista = Array.isArray(clientes) ? clientes : [];
+    const delTablero = (c) => !wsId || !c.workspaceId || c.workspaceId === wsId;
+    if (typeof t.clientId === 'string' && t.clientId) {
+      const c = lista.find(x => x && x.id === t.clientId);
+      return c ? equipoDe(c) : null;
+    }
+    if (wsId && t.workspaceId && t.workspaceId !== wsId) return null;
+    // Como la ficha del cliente: el nombre sin espacios de más ni mayúsculas.
+    const llano = (s) => (typeof s === 'string' ? s.trim().toLowerCase() : '');
+    const nombre = llano(t.client);
+    const iguales = nombre ? lista.filter(c => c && llano(c.name) === nombre && delTablero(c)) : [];
+    if (iguales.length) return iguales.reduce((acc, c) => Object.assign(acc, equipoDe(c)), {});
+    return completo ? { [ABIERTA]: true } : null;
+  }
+  // Las tarjetas del tablero cuya copia no coincide: [{ id, equipoCliente }].
+  function tarjetasAReconciliar(tarjetas, clientes, wsId) {
+    const out = [];
+    for (const t of tarjetas || []) {
+      if (!t || !t.id || (t.workspaceId && t.workspaceId !== wsId)) continue;
+      const debe = equipoDeTarjeta(t, clientes, { wsId, completo: true });
+      if (debe && !mismoEquipo(t.equipoCliente, debe)) out.push({ id: t.id, equipoCliente: debe });
+    }
+    return out;
+  }
+  // Lo mismo que piden las reglas, para no mostrar lo que no se ve.
+  const veTarjeta = (t, uid, todos) => !!todos || !!(t && t.equipoCliente
+    && (t.equipoCliente[ABIERTA] === true || (uid && t.equipoCliente[uid] === true)));
+  const veFicha = (c, uid, todos) => !!todos || !!(c && c.equipo && uid && c.equipo[uid] === true);
+
   // ── Almacén de la sesión ───────────────────────────────────────
   // El perfil propio lo escucha app.jsx; Producción (otro ámbito) y LOOPA
   // leen lo mismo de acá. Hasta que llega el perfil, nada destructivo.
@@ -163,6 +227,7 @@ const LoopaPermisos = (function () {
 
   return {
     RANGOS, RANGOS_EDITABLES, RANGO_POR_DEFECTO, BASE, PERMISOS, GRUPOS, IDS, TABLA_INICIAL,
+    ABIERTA, equipoDe, mismoEquipo, equipoDeTarjeta, tarjetasAReconciliar, veTarjeta, veFicha,
     esRango, normalizarFila, normalizarTabla, rangoDe, resolver, comercialesDe, perfilesAActualizar, mismaLista,
     fijar, limpiar, estado, puede, suscribir, usePermisos,
   };

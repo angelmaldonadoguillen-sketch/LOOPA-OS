@@ -91,7 +91,9 @@ test('reglasParaFrame: las reglas publicadas siguen todas, salvo lo que cambia L
   // con ventas; las 3 de hasProjectAccess que impedían listar las tareas
   // compartidas (2026-11-10: ver reglas.test.cjs, «tareas compartidas»); y
   // las de los rangos (2026-12-10: crear tableros de equipo, configurar el
-  // tablero, la papelera y el alta/edición del propio perfil, ver «rangos:»).
+  // tablero, la papelera y el alta/edición del propio perfil, ver «rangos:»);
+  // y el cierre de hasProjectAccess, que ahora pide además ver al cliente
+  // (2026-12-14, «clientes por equipo»).
   assert.deepEqual(faltan, [
     '(data.keys().hasAll([\'viewerIds\'])',
     '&& data.viewerIds is list',
@@ -108,6 +110,7 @@ test('reglasParaFrame: las reglas publicadas siguen todas, salvo lo que cambia L
     'allow update:       if memberOfExisting() && memberOfIncoming();',
     "&& request.resource.data.get('platformAdmin', false) == false;",
     "== resource.data.get('platformAdmin', false);",
+    ');',
   ]);
   // Y lo publicado el 2026-10-15 está.
   ['function memberOfAnyBoard(data) {', 'function visibilityUnchanged() {', '&& memberOfAnyBoard(resource.data)'].forEach(l => assert.ok(nuevo.has(l), l));
