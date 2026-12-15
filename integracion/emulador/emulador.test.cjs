@@ -321,7 +321,7 @@ test('functions/index.js carga con firebase-functions y responde errores como Ht
   const out = JSON.parse(r.stdout.trim().split('\n').pop());
   assert.deepEqual(out.exports, ['loopaAddPayment', 'loopaAgenteContent', 'loopaAgenteSimular', 'loopaCreateSale', 'loopaOnEventCreated', 'loopaPointsAdjust', 'loopaPointsCatalog', 'loopaPointsInfo', 'loopaPointsOrder',
     'loopaPointsRefund', 'loopaPointsReturn', 'loopaPointsSchedule', 'loopaPortalAccesoEquipo', 'loopaPortalCancel', 'loopaPortalCodigo', 'loopaPortalComment', 'loopaPortalOrder', 'loopaPortalPoints',
-    'loopaPortalSalir', 'loopaPortalSwap', 'loopaPortalVerificar', 'loopaRemovePayment', 'loopaSaveClient', 'loopaSaveService', 'loopaSweepEvents', 'loopaUpdateSale']);
+    'loopaPortalSalir', 'loopaPortalSwap', 'loopaPortalVerificar', 'loopaRemovePayment', 'loopaSaveClient', 'loopaSaveService', 'loopaSweepEvents', 'loopaUpdateSale', 'loopaWebCompra', 'loopaWebCompraEstado']);
   assert.deepEqual(out.unauth, ['HttpsError', 'unauthenticated', 'Iniciá sesión para vender']);
   assert.deepEqual(out.denied, ['HttpsError', 'permission-denied']);
 });

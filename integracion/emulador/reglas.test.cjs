@@ -633,6 +633,20 @@ test('puntos (ADR-0005): el saldo lo ven quien vende o gasta puntos y lo escribe
   await ok(fsMod.updateDoc(t('coord'), { status: 'archived' }), 'se archiva');
 });
 
+test('compras web: las lee el equipo comercial y las escribe sólo el servidor', { skip }, async () => {
+  await sembrarRangos();
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await fsMod.setDoc(fsMod.doc(ctx.firestore(), 'loopa_web_compras', 'w1'), { id: 'w1', estado: 'nueva', nombre: 'Ana', telefono: '99991234' });
+    await fsMod.setDoc(fsMod.doc(ctx.firestore(), 'loopa_web_limites', '2026-12-15'), { total: 1, ips: {} });
+  });
+  await ok(fsMod.getDocs(fsMod.query(fsMod.collection(as('u1'), 'loopa_web_compras'), fsMod.where('estado', '==', 'nueva'))), 'el equipo comercial ve las nuevas');
+  await no(fsMod.getDoc(ref(as('coord'), 'loopa_web_compras', 'w1')), 'quien no es comercial no');
+  await no(fsMod.getDoc(ref(as(null), 'loopa_web_compras', 'w1')), 'ni la web sin sesión: los datos del visitante no se leen de vuelta');
+  await no(fsMod.setDoc(ref(as(null), 'loopa_web_compras', 'w2'), { id: 'w2', estado: 'nueva' }), 'la página no escribe directo: va por loopaWebCompra');
+  await no(fsMod.updateDoc(ref(as('u1'), 'loopa_web_compras', 'w1'), { estado: 'contactada' }), 'marcarla también va por el servidor');
+  await no(fsMod.getDoc(ref(as('adm'), 'loopa_web_limites', '2026-12-15')), 'los topes no los lee nadie');
+});
+
 // ── Clientes por equipo (2026-12-14) ──────────────────────────────
 // Estar en el tablero ya no alcanza: cada uno ve los clientes de cuyo equipo
 // forma parte, salvo quien tiene «Ver todos los clientes».

@@ -99,6 +99,37 @@ test('leer como el equipo comercial, bajo las reglas en borrador', { skip }, asy
   assert.ok(d.servicios.some(x => x.id === 'SRV-DEMO-REEL' && x.generaProduccion));
 });
 
+test('compra web: la página de axiomalatam.com crea la ficha y la compra sin sesión', { skip }, async (t) => {
+  await preparar();
+  await adb.doc('loopa_services/SRV-EMU-PLAN').set({ id: 'SRV-EMU-PLAN', nombre: 'Crecimiento', clase: 'puntos', activo: true, precio: 11900, puntos: { cantidad: 140, vigenciaDias: 60 } });
+  const url = 'http://127.0.0.1:5001/demo-loopa/us-central1/loopaWebCompra';
+  const opId = uuid();
+  const cuerpo = JSON.stringify({ data: { opId, nombre: 'Visita Web', empresa: 'Tienda Web', telefono: '+504 9876-5432', planId: 'SRV-EMU-PLAN', piezas: [{ id: 'SRV-DEMO-REEL', cantidad: 2 }] } });
+  const pre = await fetch(url, { method: 'OPTIONS', headers: { origin: 'https://beta.axiomalatam.com', 'access-control-request-method': 'POST', 'access-control-request-headers': 'content-type' } });
+  assert.equal(pre.headers.get('access-control-allow-origin'), 'https://beta.axiomalatam.com', 'la beta puede llamarla desde el navegador');
+  // Que otro sitio NO pueda no se prueba acá: el emulador de Functions ignora
+  // «cors» y deja pasar todo origen. Se comprueba contra la función publicada.
+  const r = await (await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', origin: 'https://beta.axiomalatam.com' }, body: cuerpo })).json();
+  assert.deepEqual(r.result, { status: 'ok', compraId: opId });
+  const compra = (await adb.doc(`loopa_web_compras/${opId}`).get()).data();
+  assert.equal(compra.estado, 'nueva');
+  assert.equal(compra.plan.precio, 11900);
+  const ficha = (await adb.doc(`frame_clients/${opId}`).get()).data();
+  assert.equal(ficha.commercial.canal, 'Web');
+  assert.ok(ficha.equipo[COMERCIAL.uid], 'la ve el equipo comercial');
+  // El equipo comercial la ve en la campana y la marca contactada.
+  const s = await sesion(COMERCIAL);
+  t.after(s.cerrar);
+  const nuevas = await fb.fs.getDocs(fb.fs.query(fb.fs.collection(s.db, 'loopa_web_compras'), fb.fs.where('estado', '==', 'nueva')));
+  assert.ok(nuevas.docs.some(d => d.id === opId));
+  const llamar = (n, data) => fb.fns.httpsCallable(fb.fns.getFunctions(s.app, 'us-central1'), n)(data).then(r => r.data);
+  assert.deepEqual(await llamar('loopaWebCompraEstado', { compraId: opId, estado: 'contactada' }), { status: 'ok', estado: 'contactada' });
+  assert.equal((await adb.doc(`loopa_web_compras/${opId}`).get()).data().estado, 'contactada');
+  const otro = await sesion(OTRO);
+  t.after(otro.cerrar);
+  await assert.rejects(fb.fs.getDocs(fb.fs.query(fb.fs.collection(otro.db, 'loopa_web_compras'), fb.fs.where('estado', '==', 'nueva'))), /permission|insufficient/i);
+});
+
 test('quien no es comercial (o no inició sesión) no lee ventas ni vende', { skip }, async (t) => {
   await preparar();
   for (const u of [OTRO, null]) {

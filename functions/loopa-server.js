@@ -1512,9 +1512,125 @@ async function sweep(store, { now = () => new Date().toISOString(), workerId = '
   return { due: due.length, sales: results };
 }
 
+// ── Compra de puntos desde la web (beta.axiomalatam.com/puntos/) ──────────
+// La página pública no tiene sesión: el visitante elige un plan (y, si
+// quiere, las piezas que tiene en mente) y deja nombre, empresa y WhatsApp.
+// Acá se crea su ficha de cliente en el tablero de producción por defecto y
+// una «compra web» que el equipo ve en la campana para contactarlo. No se
+// vende nada: el precio y los puntos salen del catálogo del servidor (no de
+// lo que mande la página) y la venta la registra el equipo cuando cobra.
+// Defensas de una puerta pública: campo trampa, tope por IP (huella, no la
+// IP) y tope del día, y un mismo WhatsApp con una compra sin atender
+// actualiza esa compra en vez de crear otra ficha.
+const WEB = { compras: 'loopa_web_compras', limites: 'loopa_web_limites', porIp: 5, porDia: 60, piezas: 12, cantidad: 30 };
+const WEB_ESTADOS = ['nueva', 'contactada', 'descartada'];
+const soloDigitos = (v) => (typeof v === 'string' ? v.replace(/\D/g, '') : '');
+
+const webCompra = asCall(async (store, auth, data, { now = () => new Date().toISOString(), ip = '' } = {}) => {
+  requirePlain(data, 'los datos');
+  // El campo trampa lo llenan los robots: se responde igual y no se guarda nada.
+  if (texto(data.empresaWeb)) return { status: 'ok' };
+  if (typeof data.opId !== 'string' || !UUID.test(data.opId)) throw new ServerError('invalid-argument', 'Falta el id de la compra');
+  const nombre = texto(data.nombre, 80);
+  const empresa = texto(data.empresa, 120);
+  const telefono = texto(data.telefono, 40);
+  const tel = soloDigitos(telefono);
+  const email = texto(data.email, 120);
+  if (nombre.length < 2) throw new ServerError('invalid-argument', 'Escribe tu nombre');
+  if (tel.length < 8 || tel.length > 15) throw new ServerError('invalid-argument', 'Revisa tu número de WhatsApp');
+  if (email && !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(email)) throw new ServerError('invalid-argument', 'Revisa tu correo');
+
+  requireId(data.planId, 'el plan');
+  const plan = await store.get('loopa_services', data.planId);
+  if (!plan || plan.clase !== 'puntos' || plan.activo === false || plan.interno === true || plan.specialClientId) {
+    throw Object.assign(new Error('Ese plan ya no está disponible'), { code: 'service_unknown' });
+  }
+  const pp = isPlain(plan.puntos) ? plan.puntos : {};
+  const planSnap = { id: plan.id, nombre: texto(plan.nombre), puntos: Number(pp.cantidad) || 0, precio: Number(plan.precio) || 0, vigenciaDias: Number(pp.vigenciaDias) || 0 };
+
+  const pedidas = Array.isArray(data.piezas) ? data.piezas.slice(0, WEB.piezas) : [];
+  const piezas = [];
+  for (const p of pedidas) {
+    if (!isPlain(p) || typeof p.id !== 'string' || p.id.includes('/') || p.id.length > 128) continue;
+    const cantidad = Number(p.cantidad);
+    if (!Number.isInteger(cantidad) || cantidad < 1 || cantidad > WEB.cantidad) continue;
+    const s = await store.get('loopa_services', p.id);
+    if (!s || s.clase !== 'item' || s.activo === false || s.modelo === 'especial') continue;
+    const it = Ficha.normalizarItem(s.item);
+    if (!(it.puntos > 0)) continue;
+    piezas.push({ id: s.id, nombre: texto(s.nombre), puntos: it.puntos, cantidad });
+  }
+  const puntosPiezas = piezas.reduce((a, p) => a + p.puntos * p.cantidad, 0);
+
+  const cfg = await productionConfig(store);
+  const at = now();
+  const dia = at.slice(0, 10);
+  const huellaIp = ip ? sha(`web:${ip}`).slice(0, 24) : 'sin-ip';
+  // Una compra sin atender del mismo WhatsApp se actualiza (fuera de la
+  // transacción: la consulta no entra en ella; el peor caso es una ficha de más).
+  const abiertas = (await store.queryEquals(WEB.compras, 'telefonoDigitos', tel)).filter(c => c.estado === 'nueva');
+  // Clientes por equipo (2026-12-14): la ficha la ve su equipo. La de la web
+  // nace con el equipo comercial, que es quien la contacta y le vende.
+  const acceso = await store.get(CONFIG, 'access');
+  const equipo = Object.fromEntries((acceso && Array.isArray(acceso.commercialUids) ? acceso.commercialUids : [])
+    .filter(u => typeof u === 'string' && u && u !== 'todos').slice(0, 60).map(u => [u, true]));
+
+  const resumen = [`Pidió el plan ${planSnap.nombre} (${planSnap.puntos} puntos, L ${planSnap.precio.toLocaleString('en-US')}) desde la web.`]
+    .concat(piezas.length ? [`Tiene en mente: ${piezas.map(p => `${p.cantidad} × ${p.nombre}`).join(', ')}.`] : []).join(' ');
+
+  return store.transaction(async tx => {
+    const previa = await tx.get(WEB.compras, data.opId);
+    if (previa) return { status: 'ok', compraId: previa.id };
+    // Firestore exige todas las lecturas antes de la primera escritura.
+    const limPrev = await tx.get(WEB.limites, dia);
+    const abierta = abiertas[0] ? await tx.get(WEB.compras, abiertas[0].id) : null;
+    const reabre = !!(abierta && abierta.estado === 'nueva');
+    const fichaPrev = reabre && abierta.clientId ? await tx.get('frame_clients', abierta.clientId) : null;
+    const lim = limPrev || { dia, total: 0, ips: {} };
+    const ips = isPlain(lim.ips) ? lim.ips : {};
+    if ((lim.total || 0) >= WEB.porDia || (ips[huellaIp] || 0) >= WEB.porIp) {
+      throw Object.assign(new Error('Recibimos muchas solicitudes hoy. Intenta mañana o escríbenos por WhatsApp.'), { code: 'orders_limit' });
+    }
+    const limite = { dia, total: (lim.total || 0) + 1, ips: { ...ips, [huellaIp]: (ips[huellaIp] || 0) + 1 } };
+    if (limPrev) tx.update(WEB.limites, dia, limite); else tx.create(WEB.limites, dia, limite);
+
+    const compra = { plan: planSnap, piezas, puntosPiezas, nombre, empresa, telefono, telefonoDigitos: tel, email, actualizada: at };
+    if (reabre) {
+      tx.update(WEB.compras, abierta.id, { ...compra, veces: (abierta.veces || 1) + 1 });
+      if (fichaPrev) tx.update('frame_clients', abierta.clientId, { commercial: { ...(fichaPrev.commercial || {}), notas: resumen } });
+      return { status: 'ok', compraId: abierta.id };
+    }
+    tx.create('frame_clients', data.opId, {
+      id: data.opId, name: empresa || nombre, workspaceId: cfg.defaultWorkspaceId,
+      industry: 'Sin categoría', color: 'var(--resource-neutral)', initials: initialsOf(empresa || nombre),
+      contact: { name: nombre, email: email || '—', phone: telefono },
+      tags: [], notes: resumen, portalToken: '', portalPublished: false, equipo,
+      commercial: { nombreLoopa: nombre, empresa, telefono, email, canal: 'Web', notas: resumen, creadoEnLoopa: dia },
+      createdBy: 'web', createdAt: at,
+    });
+    tx.create(WEB.compras, data.opId, { id: data.opId, clientId: data.opId, ...compra, estado: 'nueva', veces: 1, creada: at });
+    return { status: 'ok', compraId: data.opId };
+  });
+});
+
+// El equipo comercial marca una compra web como contactada o descartada.
+const webCompraEstado = asCall(async (store, auth, data, { now = () => new Date().toISOString() } = {}) => {
+  const uid = await authorizeCommercial(store, auth);
+  requirePlain(data, 'los datos');
+  requireId(data.compraId, 'la compra');
+  if (!WEB_ESTADOS.includes(data.estado) || data.estado === 'nueva') throw new ServerError('invalid-argument', 'Estado desconocido');
+  return store.transaction(async tx => {
+    const c = await tx.get(WEB.compras, data.compraId);
+    if (!c) throw new ServerError('not-found', 'Esa compra no existe');
+    tx.update(WEB.compras, data.compraId, { estado: data.estado, atendidaPor: uid, atendida: now() });
+    return { status: 'ok', estado: data.estado };
+  });
+});
+
 module.exports = {
   ServerError, toServerError, authorizeCommercial, createSale, updateSale, addPayment, removePayment, saveClient, saveService, loadContext, onEventCreated, sweep,
   sincronizarPuntosDeVenta, pointsAdjust, pointsInfo, pointsOrder, pointsRefund, pointsCatalog,
   pointsSchedule, pointsReturn, portalPoints, portalOrder, portalCancel,
   portalCodigo, portalVerificar, portalSalir, portalAccesoEquipo, portalSwap, portalComment,
+  webCompra, webCompraEstado,
 };

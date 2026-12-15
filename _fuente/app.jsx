@@ -2849,16 +2849,52 @@ function DialogHost() {
   );
 }
 
-function AlertBell({ ventas, onOpen, solicitudes = [], onSolicitud }) {
+// Una compra de puntos que llegó desde la web (beta.axiomalatam.com/puntos/):
+// el cliente ya tiene ficha; el equipo lo contacta, cobra y registra la venta.
+function CompraWebDialog({ compra, onClose, onRegistrar, onEstado }) {
+  const [ocupado, setOcupado] = useState(false);
+  const c = compra;
+  const digitos = String(c.telefonoDigitos || '').length === 8 ? `504${c.telefonoDigitos}` : String(c.telefonoDigitos || '');
+  const saludo = encodeURIComponent(`Hola ${(c.nombre || '').split(' ')[0]}, te escribimos de Axioma Latam por tu compra del plan ${c.plan.nombre}.`);
+  const marcar = (estado) => { setOcupado(true); Promise.resolve(onEstado(c, estado)).finally(() => setOcupado(false)); };
+  const fecha = c.creada ? new Date(c.creada).toLocaleString('es-HN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '';
+  return (
+    <Modal title={c.empresa || c.nombre} kicker="Compra desde la web" onClose={onClose} width={520}
+      footer={<>
+        <button className="btn sm ghost" disabled={ocupado} onClick={() => marcar('descartada')} style={{ marginRight: 'auto', color: 'var(--muted)' }}>Descartar</button>
+        <button className="btn sm" disabled={ocupado} onClick={() => marcar('contactada')}>Ya lo contactamos</button>
+        <button className="btn sm primary" disabled={ocupado} onClick={() => onRegistrar(c)}>Registrar la venta</button>
+      </>}>
+      <div style={{ display: 'grid', gap: 14 }}>
+        <div style={{ fontSize: 'var(--fs-m)', fontWeight: 600 }}>Plan {c.plan.nombre} · {c.plan.puntos} puntos · {L(c.plan.precio)}</div>
+        {c.piezas && c.piezas.length > 0 && (
+          <div style={{ color: 'var(--muted)' }}>Tiene en mente: {c.piezas.map(x => `${x.cantidad} × ${x.nombre}`).join(', ')} ({c.puntosPiezas} puntos)</div>
+        )}
+        <div style={{ display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '6px 16px', fontSize: 'var(--fs-m)' }}>
+          <span style={{ color: 'var(--muted)' }}>Nombre</span><span>{c.nombre}</span>
+          {c.empresa && <><span style={{ color: 'var(--muted)' }}>Empresa</span><span>{c.empresa}</span></>}
+          <span style={{ color: 'var(--muted)' }}>WhatsApp</span><span><a href={`https://wa.me/${digitos}?text=${saludo}`} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--accent)' }}>{c.telefono}</a></span>
+          {c.email && <><span style={{ color: 'var(--muted)' }}>Correo</span><span>{c.email}</span></>}
+          {fecha && <><span style={{ color: 'var(--muted)' }}>Llegó</span><span>{fecha}{c.veces > 1 ? ` · la mandó ${c.veces} veces` : ''}</span></>}
+        </div>
+        <div style={{ color: 'var(--muted)', fontSize: 'var(--fs-s)' }}>Su ficha ya está en Clientes. «Registrar la venta» abre una venta con el cliente y el plan cargados: guardala cuando cobres y mandale el enlace de su portal.</div>
+      </div>
+    </Modal>
+  );
+}
+
+function AlertBell({ ventas, onOpen, solicitudes = [], onSolicitud, comprasWeb = [], onCompraWeb }) {
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
   const alerts = useMemo(() => {
     const a = [];
     // Cuentas nuevas que esperan aprobación (sólo le llegan al Dueño).
     solicitudes.forEach(u => a.push({ key: `acc|${u.id}`, tipo: 'acceso', label: u.name || u.email || 'Cuenta nueva', right: 'Aprobar' }));
+    // Compras de puntos que llegaron desde la web y nadie atendió todavía.
+    comprasWeb.forEach(c => a.push({ key: `web|${c.id}|${c.veces || 1}`, tipo: 'web', compra: c, label: c.empresa ? `${c.nombre} · ${c.empresa}` : c.nombre, right: c.plan && c.plan.nombre }));
     ventas.filter(v => esActiva(v) && ventaSaldo(v) > 0).sort((x, y) => x.fecha.localeCompare(y.fecha)).forEach(v => a.push({ key: `sal|${v.n}|${ventaSaldo(v)}`, n: claveVenta(v), tipo: 'cobro', label: `#${v.n} · ${v.cliente}`, right: L(ventaSaldo(v)) }));
     return a;
-  }, [ventas, solicitudes]);
+  }, [ventas, solicitudes, comprasWeb]);
   const [read, setRead] = useState(() => { try { return JSON.parse(localStorage.getItem('loopa-bell-read') || '[]'); } catch (e) { return []; } });
   useEffect(() => { try { localStorage.setItem('loopa-bell-read', JSON.stringify(read)); } catch (e) {} }, [read]);
   useEffect(() => {
@@ -2868,7 +2904,7 @@ function AlertBell({ ventas, onOpen, solicitudes = [], onSolicitud }) {
     return () => document.removeEventListener('mousedown', h);
   }, [open]);
   const unread = alerts.filter(a => !read.includes(a.key)).length;
-  const groups = [['acceso', 'Solicitudes de acceso'], ['cobro', 'Por cobrar']];
+  const groups = [['web', 'Compras desde la web'], ['acceso', 'Solicitudes de acceso'], ['cobro', 'Por cobrar']];
   return (
     <div ref={ref} style={{ position: 'relative' }}>
       <button className={`bell-btn${unread ? ' has-alerts' : ''}`} onClick={() => setOpen(o => !o)} title={unread ? `${unread} avisos sin leer` : 'Sin avisos nuevos'}>
@@ -2889,9 +2925,9 @@ function AlertBell({ ventas, onOpen, solicitudes = [], onSolicitud }) {
               <div key={tipo} className="bell-section">
                 <div className="bell-section-label">{lbl}</div>
                 {g.map(a => (
-                  <div key={a.key} className="bell-item" style={{ opacity: read.includes(a.key) ? 0.45 : 1, cursor: 'pointer' }} onClick={() => { setRead(r => [...new Set([...r, a.key])]); setOpen(false); if (a.tipo === 'acceso') { if (onSolicitud) onSolicitud(); } else onOpen(a.n); }}>
+                  <div key={a.key} className="bell-item" style={{ opacity: read.includes(a.key) ? 0.45 : 1, cursor: 'pointer' }} onClick={() => { setRead(r => [...new Set([...r, a.key])]); setOpen(false); if (a.tipo === 'acceso') { if (onSolicitud) onSolicitud(); } else if (a.tipo === 'web') { if (onCompraWeb) onCompraWeb(a.compra); } else onOpen(a.n); }}>
                     <span className="bell-item-label">{a.label}</span>
-                    <span className="bell-item-qty" style={{ color: tipo === 'acceso' ? 'var(--accent)' : 'var(--warn)' }}>{a.right}</span>
+                    <span className="bell-item-qty" style={{ color: tipo === 'acceso' || tipo === 'web' ? 'var(--accent)' : 'var(--warn)' }}>{a.right}</span>
                   </div>
                 ))}
               </div>
@@ -3557,6 +3593,26 @@ function App({ onLogout, usuarioFusion = null }) {
     return window.db.collection('frame_users').where('status', '==', 'pending')
       .onSnapshot(q => setSolicitudes(q.docs.map(d => ({ ...d.data(), id: d.id }))), () => setSolicitudes([]));
   }, [veSolicitudes]);
+  // Compras de puntos desde la web sin atender: las ve el equipo comercial.
+  const veComprasWeb = !!(FUSION_FB && !soloProduccion);
+  const [comprasWeb, setComprasWeb] = useState([]);
+  const [compraWeb, setCompraWeb] = useState(null);
+  useEffect(() => {
+    if (!veComprasWeb || !window.db) { setComprasWeb([]); return undefined; }
+    return window.db.collection('loopa_web_compras').where('estado', '==', 'nueva')
+      .onSnapshot(q => setComprasWeb(q.docs.map(d => ({ ...d.data(), id: d.id })).sort((x, y) => String(y.creada).localeCompare(String(x.creada)))), () => setComprasWeb([]));
+  }, [veComprasWeb]);
+  const estadoCompraWeb = (c, estado) => FUSION_FB.functions.httpsCallable('loopaWebCompraEstado')({ compraId: c.id, estado })
+    .then(() => { setCompraWeb(null); showToast(estado === 'descartada' ? 'Compra descartada' : 'Marcada como contactada'); },
+      e => showToast((e && e.message) || 'No se pudo guardar', 'err'));
+  const registrarCompraWeb = (c) => {
+    const cli = clientes.find(x => x.id === c.clientId);
+    const plan = servicios.find(x => x.id === c.plan.id);
+    const nota = c.piezas && c.piezas.length ? `Desde la web. Tiene en mente: ${c.piezas.map(x => `${x.cantidad} × ${x.nombre}`).join(', ')}.` : 'Desde la web.';
+    setCompraWeb(null);
+    goNueva({ cliente: cli ? clientePrefill(cli) : { id: c.clientId, nombre: c.nombre, empresa: c.empresa || '', telefono: c.telefono || '', email: c.email || '', canal: 'Web' }, items: plan ? [snapshotServicio(plan)] : [], nota });
+    estadoCompraWeb(c, 'contactada');
+  };
   // La campanita de Producción abre la bandeja con un aviso de pedido.
   useEffect(() => { window.loopaIrA = (ruta) => setRoute(ruta); return () => { delete window.loopaIrA; }; }, []);
 
@@ -3777,7 +3833,8 @@ function App({ onLogout, usuarioFusion = null }) {
             {DATOS_FUSION && <ColaAviso estado={colaEstado} onReintentar={() => cola.current.reintentar()} onDescartar={descartarCambio} />}
             {saveError && <span className="chip" style={{ color: 'var(--danger)', borderColor: 'var(--danger)' }} title="Los últimos cambios no se guardaron. Revisá la conexión.">● Error al guardar</span>}
             <span className="chip mob-hide">{mayus1(new Date().toLocaleDateString('es-HN', { weekday: 'short', day: '2-digit', month: 'short' }))}</span>
-            <AlertBell ventas={ventas} onOpen={openVenta} solicitudes={solicitudes} onSolicitud={() => setRoute('usuarios')} />
+            <AlertBell ventas={ventas} onOpen={openVenta} solicitudes={solicitudes} onSolicitud={() => setRoute('usuarios')} comprasWeb={comprasWeb} onCompraWeb={setCompraWeb} />
+            {compraWeb && <CompraWebDialog compra={compraWeb} onClose={() => setCompraWeb(null)} onRegistrar={registrarCompraWeb} onEstado={estadoCompraWeb} />}
             {onLogout && <button className="btn sm ghost" onClick={() => (DATOS_FUSION && colaEstado.pendientes
               ? uiConfirm({ title: 'Hay cambios sin enviar', message: `${colaEstado.pendientes} cambio(s) todavía no llegaron al servidor. Quedan guardados en este equipo y se envían cuando vuelvas a iniciar sesión.`, confirmLabel: 'Cerrar sesión igual' }).then(ok => { if (ok) onLogout(); })
               : onLogout())} title="Cerrar sesión" style={{ color: 'var(--muted)' }}>⏻</button>}

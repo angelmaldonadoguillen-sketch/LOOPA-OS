@@ -69,6 +69,23 @@ exports.loopaPortalAccesoEquipo = callable('loopaPortalAccesoEquipo', server.por
 exports.loopaPortalSwap = callable('loopaPortalSwap', server.portalSwap);
 exports.loopaPortalComment = callable('loopaPortalComment', server.portalComment);
 
+// Compra de puntos desde la web (sin sesión). Sólo la llaman las páginas de
+// axiomalatam.com; el servidor recibe la IP para el tope por visitante (guarda
+// una huella, no la IP).
+const ORIGENES_WEB = ['https://axiomalatam.com', 'https://www.axiomalatam.com', 'https://beta.axiomalatam.com', /^http:\/\/localhost:\d+$/];
+exports.loopaWebCompra = onCall({ region: REGION, timeoutSeconds: 30, cors: ORIGENES_WEB }, async (request) => {
+  try {
+    const raw = request.rawRequest || {};
+    const fwd = raw.headers && typeof raw.headers['x-forwarded-for'] === 'string' ? raw.headers['x-forwarded-for'].split(',')[0].trim() : '';
+    return await server.webCompra(store(), null, request.data, { ip: fwd || raw.ip || '' });
+  } catch (err) {
+    const e = err instanceof server.ServerError ? err : server.toServerError(err);
+    if (e.kind === 'internal' || e.kind === 'unavailable') logError('loopaWebCompra', err);
+    throw new HttpsError(e.kind, e.message, e.details);
+  }
+});
+exports.loopaWebCompraEstado = callable('loopaWebCompraEstado', server.webCompraEstado);
+
 // El outbox: cada evento nuevo se procesa enseguida (y la cola de su venta).
 // Sin retry automático: si falla, el evento queda pendiente o con backoff y
 // lo retoma el barrido. Una venta grande son cientos de transacciones: 5 min.

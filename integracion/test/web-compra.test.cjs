@@ -1,0 +1,105 @@
+'use strict';
+// Compra de puntos desde la web (beta.axiomalatam.com/puntos/): la página sin
+// sesión crea la ficha del cliente y una «compra web» para que el equipo lo
+// contacte. El precio sale del catálogo del servidor, no de la página.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const server = require('../../functions/loopa-server');
+const { MemoryStore } = require('../memory-store.cjs');
+
+const T = '2026-12-15T18:00:00.000Z';
+const now = () => T;
+const uuid = (n) => `0eb00000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+
+function tienda() {
+  const store = new MemoryStore();
+  store.seed('loopa_config', 'production', { defaultWorkspaceId: 'ws-equipo', allowedWorkspaceIds: ['ws-equipo'] });
+  store.seed('loopa_config', 'access', { commercialUids: ['u-com'] });
+  store.seed('frame_users', 'u-com', { status: 'active' });
+  store.seed('frame_users', 'u-otro', { status: 'active' });
+  store.seed('loopa_services', 'SRV-CRECE', { id: 'SRV-CRECE', nombre: 'Crecimiento', clase: 'puntos', activo: true, precio: 11900, puntos: { cantidad: 140, vigenciaDias: 60 } });
+  store.seed('loopa_services', 'SRV-VIEJO', { id: 'SRV-VIEJO', nombre: 'Viejo', clase: 'puntos', activo: false, precio: 100, puntos: { cantidad: 1, vigenciaDias: 60 } });
+  store.seed('loopa_services', 'SRV-REEL', { id: 'SRV-REEL', nombre: 'Reel', clase: 'item', activo: true, item: { puntos: 10, dias: 5 } });
+  store.seed('loopa_services', 'SRV-PLAN', { id: 'SRV-PLAN', nombre: 'Plan mensual', clase: 'paquete', activo: true, precio: 18900 });
+  return store;
+}
+const base = (n, over = {}) => ({ opId: uuid(n), nombre: 'Ana López', empresa: 'Café Ana', telefono: '+504 9999-1234', planId: 'SRV-CRECE', piezas: [{ id: 'SRV-REEL', cantidad: 4 }], ...over });
+const kindOf = (p) => p.then(() => 'ok', e => (e instanceof server.ServerError ? `${e.kind}:${(e.details && e.details.code) || ''}` : `NO-SERVER-ERROR:${e.message}`));
+
+test('la compra web crea la ficha del cliente y la compra con el precio del catálogo', async () => {
+  const store = tienda();
+  const r = await server.webCompra(store, null, base(1, { piezas: [{ id: 'SRV-REEL', cantidad: 4 }, { id: 'SRV-PLAN', cantidad: 1 }, { id: 'nada', cantidad: 2 }] }), { now, ip: '1.2.3.4' });
+  assert.deepEqual(r, { status: 'ok', compraId: uuid(1) });
+  const compra = store.list('loopa_web_compras')[0];
+  assert.equal(compra.estado, 'nueva');
+  assert.deepEqual(compra.plan, { id: 'SRV-CRECE', nombre: 'Crecimiento', puntos: 140, precio: 11900, vigenciaDias: 60 });
+  assert.deepEqual(compra.piezas, [{ id: 'SRV-REEL', nombre: 'Reel', puntos: 10, cantidad: 4 }], 'sólo ítems con puntos; un paquete o un id inexistente se ignoran');
+  assert.equal(compra.puntosPiezas, 40);
+  assert.equal(compra.telefonoDigitos, '50499991234');
+  const ficha = await store.get('frame_clients', uuid(1));
+  assert.equal(ficha.workspaceId, 'ws-equipo');
+  assert.equal(ficha.name, 'Café Ana');
+  assert.equal(ficha.commercial.canal, 'Web');
+  assert.equal(ficha.createdBy, 'web');
+  assert.deepEqual(ficha.equipo, { 'u-com': true }, 'clientes por equipo: la ve el equipo comercial');
+  assert.match(ficha.notes, /plan Crecimiento \(140 puntos, L 11,900\)/);
+  assert.match(ficha.notes, /4 × Reel/);
+  // Repetir el mismo envío (doble clic, reintento) no duplica nada.
+  assert.deepEqual(await server.webCompra(store, null, base(1), { now, ip: '1.2.3.4' }), { status: 'ok', compraId: uuid(1) });
+  assert.equal(store.list('loopa_web_compras').length, 1);
+  assert.equal(store.list('frame_clients').length, 1);
+});
+
+test('el mismo WhatsApp con una compra sin atender la actualiza en vez de crear otra ficha', async () => {
+  const store = tienda();
+  await server.webCompra(store, null, base(1), { now, ip: '1.1.1.1' });
+  const r = await server.webCompra(store, null, base(2, { telefono: '9999 1234'.replace('9999', '+504 9999'), piezas: [] }), { now, ip: '1.1.1.1' });
+  assert.equal(r.compraId, uuid(1));
+  assert.equal(store.list('loopa_web_compras').length, 1);
+  assert.equal(store.list('frame_clients').length, 1);
+  const c = await store.get('loopa_web_compras', uuid(1));
+  assert.equal(c.veces, 2);
+  assert.deepEqual(c.piezas, []);
+  // Ya atendida, una compra nueva del mismo número sí abre otra.
+  await server.webCompraEstado(store, { uid: 'u-com' }, { compraId: uuid(1), estado: 'contactada' }, { now });
+  assert.equal((await server.webCompra(store, null, base(3), { now, ip: '1.1.1.1' })).compraId, uuid(3));
+  assert.equal(store.list('frame_clients').length, 2);
+});
+
+test('la puerta pública valida lo que recibe y no confía en la página', async () => {
+  const store = tienda();
+  assert.equal(await kindOf(server.webCompra(store, null, base(1, { opId: 'x' }), { now })), 'invalid-argument:');
+  assert.equal(await kindOf(server.webCompra(store, null, base(1, { nombre: ' ' }), { now })), 'invalid-argument:');
+  assert.equal(await kindOf(server.webCompra(store, null, base(1, { telefono: '123' }), { now })), 'invalid-argument:');
+  assert.equal(await kindOf(server.webCompra(store, null, base(1, { email: 'no-es-correo' }), { now })), 'invalid-argument:');
+  assert.equal(await kindOf(server.webCompra(store, null, base(1, { planId: 'SRV-VIEJO' }), { now })), 'failed-precondition:service_unknown');
+  assert.equal(await kindOf(server.webCompra(store, null, base(1, { planId: 'SRV-REEL' }), { now })), 'failed-precondition:service_unknown', 'un ítem no es un plan');
+  assert.equal(await kindOf(server.webCompra(store, null, base(1, { planId: 'SRV-NADA' }), { now })), 'failed-precondition:service_unknown');
+  assert.equal(store.list('loopa_web_compras').length + store.list('frame_clients').length, 0, 'nada se escribió');
+  // El campo trampa: responde ok y no guarda nada.
+  assert.deepEqual(await server.webCompra(store, null, base(1, { empresaWeb: 'spam' }), { now }), { status: 'ok' });
+  assert.equal(store.list('loopa_web_compras').length, 0);
+});
+
+test('topes: por visitante y por día', async () => {
+  const store = tienda();
+  for (let i = 1; i <= 5; i += 1) await server.webCompra(store, null, base(i, { telefono: `9999${String(i).padStart(4, '0')}` }), { now, ip: '9.9.9.9' });
+  assert.equal(await kindOf(server.webCompra(store, null, base(6, { telefono: '99990006' }), { now, ip: '9.9.9.9' })), 'failed-precondition:orders_limit');
+  assert.equal(await kindOf(server.webCompra(store, null, base(7, { telefono: '99990007' }), { now, ip: '8.8.8.8' })), 'ok', 'otro visitante sí');
+  const lim = await store.get('loopa_web_limites', '2026-12-15');
+  assert.equal(lim.total, 6);
+  assert.ok(!JSON.stringify(lim).includes('9.9.9.9'), 'se guarda una huella, no la IP');
+});
+
+test('sólo el equipo comercial marca una compra web', async () => {
+  const store = tienda();
+  await server.webCompra(store, null, base(1), { now, ip: '1.1.1.1' });
+  assert.equal(await kindOf(server.webCompraEstado(store, null, { compraId: uuid(1), estado: 'contactada' }, { now })), 'unauthenticated:');
+  assert.equal(await kindOf(server.webCompraEstado(store, { uid: 'u-otro' }, { compraId: uuid(1), estado: 'contactada' }, { now })), 'permission-denied:');
+  assert.equal(await kindOf(server.webCompraEstado(store, { uid: 'u-com' }, { compraId: uuid(1), estado: 'nueva' }, { now })), 'invalid-argument:');
+  assert.equal(await kindOf(server.webCompraEstado(store, { uid: 'u-com' }, { compraId: uuid(9), estado: 'descartada' }, { now })), 'not-found:');
+  assert.deepEqual(await server.webCompraEstado(store, { uid: 'u-com' }, { compraId: uuid(1), estado: 'descartada' }, { now }), { status: 'ok', estado: 'descartada' });
+  const c = await store.get('loopa_web_compras', uuid(1));
+  assert.equal(c.estado, 'descartada');
+  assert.equal(c.atendidaPor, 'u-com');
+});

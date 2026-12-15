@@ -675,6 +675,14 @@ service cloud.firestore {
       allow read: if isCommercial() || can('puntos');
       allow create, update, delete: if false;
     }
+    // Compras de puntos desde la web (beta.axiomalatam.com/puntos/): las
+    // escribe sólo el servidor (loopaWebCompra); el equipo comercial las lee
+    // para contactar al cliente. loopa_web_limites no tiene regla: nadie la
+    // lee ni la escribe desde el navegador.
+    match /loopa_web_compras/{compraId} {
+      allow read: if isCommercial();
+      allow create, update, delete: if false;
+    }
 
     // Quién es comercial: lo administra sólo el admin de plataforma.
     match /loopa_config/{doc} {
