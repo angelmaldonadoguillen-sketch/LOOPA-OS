@@ -20,10 +20,13 @@ var LoopaPuntos = (function () {
   'use strict';
 
   var LIMITES = { puntos: 100000, vigencia: 3650, lotes: 500, nota: 300 };
-  // El punto es la moneda del sistema: vale L 100 a precio de lista. Los
+  // El punto es la moneda del sistema: vale L 100 dentro de un paquete. Los
   // ítems cuestan en puntos lo que vale su trabajo dentro de un plan, y los
-  // paquetes grandes regalan puntos (ahí el punto sale más barato).
+  // paquetes grandes dan más puntos por el mismo dinero (ahí el punto sale
+  // más barato). Comprado suelto, sin plan, el punto cuesta SUELTO
+  // (decisión de Ángel, 2026-12-12: L 115 suelto, L 100 en paquete).
   var VALOR = 100;
+  var SUELTO = 115;
   var TIPOS = ['compra', 'gasto', 'devolucion', 'vencimiento', 'anulacion', 'ajuste'];
   var esObj = function (v) { return v !== null && typeof v === 'object' && !Array.isArray(v); };
   var ent = function (v, min, max, def) { var n = Number(v); return Number.isInteger(n) && n >= min && n <= max ? n : def; };
@@ -267,11 +270,17 @@ var LoopaPuntos = (function () {
     if (!(p.cantidad > 0) || !Number.isFinite(pr) || pr <= 0) return null;
     var pagados = pr / VALOR;
     var extra = Math.max(0, p.cantidad - pagados);
-    return { porPunto: Math.round((pr / p.cantidad) * 100) / 100, regalo: Math.round(extra), regaloPct: Math.round((extra / pagados) * 100) };
+    var porPunto = pr / p.cantidad;
+    // Frente a comprar los mismos puntos sueltos: cuánto menos sale cada punto.
+    var menos = Math.max(0, SUELTO - porPunto);
+    return {
+      porPunto: Math.round(porPunto * 100) / 100, regalo: Math.round(extra), regaloPct: Math.round((extra / pagados) * 100),
+      sueltos: Math.round(p.cantidad * SUELTO), menosPorPunto: Math.round(menos * 100) / 100, menosPct: Math.round((menos / SUELTO) * 100),
+    };
   }
 
   return {
-    VALOR: VALOR, enLempiras: enLempiras, relacion: relacion,
+    VALOR: VALOR, SUELTO: SUELTO, enLempiras: enLempiras, relacion: relacion,
     LIMITES: LIMITES, TIPOS: TIPOS, sumarDias: sumarDias, normalizarPaquete: normalizarPaquete, vence: vence,
     vigente: vigente, disponible: disponible, orden: orden, porVencer: porVencer, vencer: vencer,
     gastar: gastar, repartir: repartir, devolver: devolver, lotesDeVenta: lotesDeVenta, ajustar: ajustar, resumen: resumen,

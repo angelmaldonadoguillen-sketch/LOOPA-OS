@@ -25,7 +25,7 @@ var LoopaFicha = (function () {
   var SOLO_PAQUETE = 'se vende sólo dentro de un paquete';
   var PATRONES = ['dia', 'repartido', 'semanal', 'final'];
   var DIAS_SEMANA = ['L', 'M', 'X', 'J', 'V', 'S', 'D']; // 1 = lunes … 7 = domingo
-  var LIMITES = { entregables: 20, proceso: 30, costosExtra: 20, entregasPorVenta: 200, texto: 120, detalle: 300, puntos: 100000 };
+  var LIMITES = { entregables: 20, proceso: 30, costosExtra: 20, entregasPorVenta: 200, texto: 120, detalle: 300, puntos: 100000, que: 300, incluye: 8, incluyeLinea: 80 };
   var MAX_DURACION = { dias: 365, semanas: 52, meses: 12 };
 
   // ── Fechas (días civiles, algoritmo de Howard Hinnant) ────────────
@@ -253,6 +253,12 @@ var LoopaFicha = (function () {
       soloPaquete: it.soloPaquete === true,
       // Lo que cuesta en puntos (ADR-0005). 0 = no se pide con puntos.
       puntos: ent(it.puntos, 0, LIMITES.puntos, 0),
+      // Para el cliente (ADR-0006): qué es el ítem, en palabras de cliente, y
+      // qué incluye, una cosa por línea. Se ven en su portal al repartir.
+      que: txt(it.que, LIMITES.que),
+      incluye: (Array.isArray(it.incluye) ? it.incluye : [])
+        .map(function (l) { return txt(l, LIMITES.incluyeLinea); })
+        .filter(Boolean).slice(0, LIMITES.incluye),
     };
   }
   function fichaDeItem(id, nombre, item) {

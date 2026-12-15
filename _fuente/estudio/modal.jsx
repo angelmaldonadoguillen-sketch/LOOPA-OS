@@ -1860,7 +1860,10 @@ const CommentsTab = ({ comments, commentsLoading, currentUserId, team = [], reso
   );
 };
 
-const SharedClientComments = ({ portalToken, projectId, authorType, authorName = '', authorAvatar = '', studioAvatar = '', clientInitials = '', clientColor = '' }) => {
+// enviarComentario (ADR-0006): en el portal, el cliente comenta por el
+// servidor (loopaPortalComment) y no directo en Firestore. Recibe el
+// comentario armado y devuelve una promesa; si falla, el texto se queda.
+const SharedClientComments = ({ portalToken, projectId, authorType, authorName = '', authorAvatar = '', studioAvatar = '', clientInitials = '', clientColor = '', enviarComentario = null, puedeComentar = true, avisoComentar = null }) => {
   const [comments, setComments] = useState([]);
   const [loading, setLoading] = useState(true);
   const [text, setText] = useState('');
@@ -1953,6 +1956,8 @@ const SharedClientComments = ({ portalToken, projectId, authorType, authorName =
     const cleanText = text.trim();
     const cleanName = (authorName || (authorType === 'client' ? 'Cliente' : 'Estudio')).trim().slice(0, 80);
     if ((!cleanText && !attachment) || !cleanName || sending || uploading) return;
+    // Portal sin dispositivo confirmado: se pide el código y el texto se queda.
+    if (!puedeComentar) { if (avisoComentar) avisoComentar(); return; }
     setSending(true);
     const id = 'pc' + Date.now() + Math.random().toString(36).slice(2, 8);
     try {
@@ -1961,12 +1966,13 @@ const SharedClientComments = ({ portalToken, projectId, authorType, authorName =
         comment.attachmentUrl = attachment.url;
         comment.attachmentName = attachment.name;
       }
-      await window.db.collection('frame_client_portals').doc(portalToken).collection('comments').doc(id).set(comment);
+      if (enviarComentario) await enviarComentario(comment);
+      else await window.db.collection('frame_client_portals').doc(portalToken).collection('comments').doc(id).set(comment);
       setText('');
       setAttachment(null);
      
       if (composerRef.current) composerRef.current.style.height = '';
-    } catch { window.frameToast?.('No se pudo enviar el comentario. Revisá la conexión.'); }
+    } catch (e) { window.frameToast?.((enviarComentario && e && e.message) || 'No se pudo enviar el comentario. Revisá la conexión.'); }
     finally { setSending(false); }
   };
 

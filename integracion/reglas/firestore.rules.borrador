@@ -593,7 +593,10 @@ service cloud.firestore {
       // no puede quedar libre para que otro tablero lo ocupe. Una ficha creada
       // desde LOOPA que nunca vendió (sólo «commercial») sí se borra.
       function serverOwnedClientKeys() {
-        return ['commercial', 'legacyLoopaIds', 'hasSales'];
+        // ADR-0006: desde cuándo valen las sesiones del portal. Lo escribe
+        // sólo el servidor («Cerrar sesiones del portal»): si el equipo
+        // pudiera borrarlo, revivirían sesiones cerradas.
+        return ['commercial', 'legacyLoopaIds', 'hasSales', 'portalSesionesDesde', 'portalSesionesPor'];
       }
       function clientSalesKeys() {
         return ['legacyLoopaIds', 'hasSales'];
@@ -654,6 +657,12 @@ service cloud.firestore {
     // LOOPA: sistema de puntos (ADR-0005). El saldo de cada cliente, sus
     // movimientos y los pedidos con puntos los escribe sólo el servidor; los
     // lee el equipo comercial y quien puede gastar puntos.
+    // ADR-0006: códigos y sesiones del portal, y la cola de correo de la
+    // extensión Trigger Email. Sólo el servidor (Admin SDK) los lee y escribe.
+    match /loopa_portal_codes/{token} { allow read, write: if false; }
+    match /loopa_portal_sessions/{id} { allow read, write: if false; }
+    match /mail/{id} { allow read, write: if false; }
+
     match /loopa_points/{clientId} {
       allow read: if isCommercial() || can('puntos');
       allow create, update, delete: if false;
@@ -943,14 +952,13 @@ service cloud.firestore {
                  && request.resource.data.at is string;
         }
         allow read: if portal().published == true || isMember(portal().workspaceId);
+        // ADR-0006: el cliente ya no escribe directo con el enlace. Comenta
+        // con la función loopaPortalComment, que pide su dispositivo
+        // confirmado y avisa al equipo. Acá sólo crea el estudio.
         allow create: if validComment()
                       && !request.resource.data.keys().hasAny(['editedAt'])
-                      && (
-          (portal().published == true
-           && request.resource.data.authorType == 'client'
-           && request.resource.data.authorName == portal().clientName)
-          || (isMember(portal().workspaceId) && request.resource.data.authorType == 'studio')
-        );
+                      && isMember(portal().workspaceId)
+                      && request.resource.data.authorType == 'studio';
         // El estudio sólo toca lo que escribió el estudio.
         //
         // Antes estas dos reglas sólo pedían isMember, sin mirar de quién era

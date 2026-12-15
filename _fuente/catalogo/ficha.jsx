@@ -332,6 +332,8 @@ function ItemForm({ servicio, servicios, categorias, tiposTarjeta, onClose, onSa
     precio: servicio.precio != null ? String(servicio.precio) : '', costo: it0.costo ? String(it0.costo) : '',
     dias: it0.dias, tipo: it0.tipo, detalle: it0.detalle, proceso: it0.proceso, activo: servicio.activo !== false, soloPaquete: it0.soloPaquete,
     puntos: it0.puntos ? String(it0.puntos) : '',
+    // Para el cliente (ADR-0006): qué es y qué incluye, una cosa por línea.
+    que: it0.que, incluye: it0.incluye.join('\n'),
   }));
   const set = (k) => (e) => setD(x => ({ ...x, [k]: e.target.value }));
   const dup = servicios.find(s => s.id !== servicio.id && norm(s.nombre) === norm(d.nombre));
@@ -339,7 +341,8 @@ function ItemForm({ servicio, servicios, categorias, tiposTarjeta, onClose, onSa
   const tipos = (tiposTarjeta && tiposTarjeta.length ? tiposTarjeta : TIPOS_TARJETA_BASE).map(t => (
     t.label && t.label !== t.id ? t : { ...t, label: (TIPOS_TARJETA_BASE.find(b => b.id === t.id) || t).label || t.id }));
   const sugerido = !d.tipo ? LoopaFicha.tipoSugerido(d.nombre) : '';
-  const item = { tipo: d.tipo || sugerido, detalle: d.detalle, dias: d.dias, costo: num(d.costo), proceso: d.proceso, soloPaquete: false, puntos: Math.max(0, Math.round(num(d.puntos))) };
+  const item = { tipo: d.tipo || sugerido, detalle: d.detalle, dias: d.dias, costo: num(d.costo), proceso: d.proceso, soloPaquete: false, puntos: Math.max(0, Math.round(num(d.puntos))),
+    que: d.que, incluye: String(d.incluye || '').split('\n').map(l => l.trim()).filter(Boolean) };
   const ficha = LoopaFicha.fichaDeItem(servicio.id || 'nuevo', d.nombre, item);
   const borrador = { id: servicio.id, clase: 'item', nombre: d.nombre, precio: num(d.precio), ficha, item };
   const u = LoopaFicha.utilidad(ficha, num(d.precio));
@@ -410,6 +413,17 @@ function ItemForm({ servicio, servicios, categorias, tiposTarjeta, onClose, onSa
           <div className="field" style={{ gridColumn: '1 / -1' }}>
             <label>Detalle <span className="dim">(opcional)</span></label>
             <input className="input" value={d.detalle} onChange={set('detalle')} placeholder="Ej. 30 segundos, vertical 9:16, con música y subtítulos" />
+          </div>
+          <div className="field" style={{ gridColumn: '1 / -1' }}>
+            <label>Qué es, para el cliente <span className="dim">(se ve en su portal)</span></label>
+            <textarea className="input" rows={2} maxLength={300} value={d.que} onChange={set('que')}
+              placeholder="Ej. Un video corto y vertical para Instagram y TikTok, pensado para que la gente se quede mirando tu marca." />
+          </div>
+          <div className="field" style={{ gridColumn: '1 / -1' }}>
+            <label>Qué incluye <span className="dim">(una cosa por línea, hasta 8)</span></label>
+            <textarea className="input" rows={4} value={d.incluye} onChange={set('incluye')}
+              placeholder={'Guion corto\nGrabación o edición con tu material\nMúsica y subtítulos\nUna ronda de cambios'} />
+            <div className="field-help">El cliente lo lee al repartir sus puntos, debajo de «Qué incluye».</div>
           </div>
         </div>
       </div>
@@ -518,7 +532,7 @@ function PuntosForm({ servicio, servicios, onClose, onSave, onRemove }) {
     });
   };
   const ejemplo = paquete.vigenciaDias ? LoopaPuntos.vence(today(), paquete.vigenciaDias) : null;
-  // Frente al precio de lista (cada punto vale LoopaPuntos.VALOR): lo que regala.
+  // Frente a comprar los mismos puntos sueltos (LoopaPuntos.SUELTO): cuánto menos sale.
   const rel = LoopaPuntos.relacion(paquete, precio);
   return (
     <Modal kicker={isNew ? 'Catálogo · nuevo plan' : `Catálogo · plan ${servicio.id}`} title={isNew ? 'Nuevo plan' : servicio.nombre} onClose={onClose} width={640}
@@ -535,7 +549,7 @@ function PuntosForm({ servicio, servicios, onClose, onSave, onRemove }) {
               ? <span className="ficha-estado falta">Falta: {falta.join(', ')}</span>
               : <span className="ficha-estado ok"><Icon name="check" size={11} /> Listo para vender</span>}
           </div>
-          <div className="service-form-copy">Lo que compra el cliente. Cuando se confirma la venta, los puntos pasan a su saldo y los reparte entre los ítems desde su portal. Cada punto vale {L(LoopaPuntos.VALOR)}: si el plan cuesta menos, la diferencia es regalo.</div>
+          <div className="service-form-copy">Lo que compra el cliente. Cuando se confirma la venta, los puntos pasan a su saldo y los reparte entre los ítems desde su portal. Dentro de un plan cada punto vale {L(LoopaPuntos.VALOR)}; comprado suelto cuesta {L(LoopaPuntos.SUELTO)}. Por eso al cliente le sale más económico comprar un plan que puntos sueltos.</div>
         </div>
       </div>
       <div className="service-form-stage">
@@ -577,7 +591,7 @@ function PuntosForm({ servicio, servicios, onClose, onSave, onRemove }) {
       <div className="service-finance-preview">
         <div><span>Puntos</span><b>{cantidad ? fmtPts(cantidad) : '—'}</b></div>
         <div><span>Precio por punto</span><b>{cantidad && precio ? `${window.__CUR || 'L'} ${(precio / cantidad).toLocaleString('es-HN', { maximumFractionDigits: 2 })}` : '—'}</b></div>
-        <div><span>Regalo</span><b>{rel && rel.regalo > 0 ? `${fmtPts(rel.regalo)} (${rel.regaloPct}%)` : '—'}</b></div>
+        <div><span>Frente a sueltos</span><b>{rel && rel.menosPorPunto > 0 ? `${L(rel.menosPorPunto)} menos por punto (${rel.menosPct}%)` : '—'}</b></div>
         <div><span>Vigencia</span><b>{describirVigencia(paquete)}</b></div>
       </div>
     </Modal>

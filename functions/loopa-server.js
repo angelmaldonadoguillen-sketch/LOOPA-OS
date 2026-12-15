@@ -23,6 +23,7 @@ const Ficha = require('./production-plan/ficha');
 const Puntos = require('./production-plan/puntos');
 const { ids } = require('./production-plan/ids');
 const { equipoDe } = require('./production-plan/planner');
+const crypto = require('crypto');
 
 const { COLLECTIONS } = core;
 const CONFIG = 'loopa_config';
@@ -162,6 +163,9 @@ const KIND = {
   service_not_for_sale: 'failed-precondition', points_insufficient: 'failed-precondition', sale_has_points: 'failed-precondition',
   service_not_for_points: 'failed-precondition', points_in_production: 'failed-precondition',
   order_closed: 'failed-precondition', orders_limit: 'failed-precondition', order_conflict: 'failed-precondition',
+  // Portal (ADR-0006): dispositivo sin verificar, código vencido o mal escrito, cambio no permitido.
+  device_not_verified: 'permission-denied', code_invalid: 'failed-precondition', code_limit: 'failed-precondition',
+  swap_invalid: 'failed-precondition', no_email: 'failed-precondition', comment_invalid: 'invalid-argument',
   // Transitorios: la app puede reintentar (crear es idempotente por UUID).
   unavailable: 'unavailable', 'deadline-exceeded': 'unavailable', 'resource-exhausted': 'unavailable',
 };
@@ -808,7 +812,7 @@ async function itemsConPuntos(store, clientId) {
     if (!s || s.activo === false || Ficha.faltantesPuntos(s).length) continue;
     if (s.modelo === 'especial' && s.specialClientId !== clientId) continue;
     const it = Ficha.normalizarItem(s.item);
-    if (it.puntos > 0) out.push({ id: s.id, nombre: texto(s.nombre) || s.id, clase: 'item', puntos: it.puntos, dias: it.dias, detalle: it.detalle });
+    if (it.puntos > 0) out.push({ id: s.id, nombre: texto(s.nombre) || s.id, clase: 'item', puntos: it.puntos, dias: it.dias, detalle: it.detalle, que: it.que, incluye: it.incluye });
   }
   return out;
 }
@@ -893,26 +897,51 @@ const portalPoints = asCall(async (store, auth, data, { now = () => new Date().t
   requirePlain(data, 'los datos');
   const portal = await portalDe(store, data.token);
   const clientId = portal.clientId;
-  const hoy = todayInTimeZone(new Date(now()));
+  const nowIso = now();
+  const hoy = todayInTimeZone(new Date(nowIso));
   const r = Puntos.resumen(await store.get(PTS.saldo, clientId), hoy);
   const items = (await itemsConPuntos(store, clientId))
-    .map(({ id, nombre, detalle, puntos, dias }) => ({ id, nombre, detalle, puntos, dias }))
+    .map(({ id, nombre, detalle, que, incluye, puntos, dias }) => ({ id, nombre, detalle, que, incluye, puntos, dias }))
     .sort((a, b) => a.puntos - b.puntos || a.nombre.localeCompare(b.nombre, 'es'));
+  // Cómo va cada pieza (ADR-0006): una sola lectura de las tarjetas del
+  // cliente. «cambiable» lo decide el servidor con la misma regla que el
+  // cambio: tarjeta por puntos, sin devolver ni cambiar, en la primera columna.
+  const { ws } = await contextoDePedido(store, clientId, nowIso);
+  const primera = (ws && ws.statusIds && ws.statusIds[0]) || 'briefing';
+  const tarjetas = new Map((await store.queryEquals('frame_projects', 'clientId', clientId)).map(c => [c.id, c]));
+  const estadoPieza = (cardId) => {
+    const c = tarjetas.get(cardId);
+    if (!c) return { estado: 'sin-tarjeta', cambiable: false };
+    const m = isPlain(c.modalidad) ? c.modalidad : {};
+    if (m.cambiado) return { estado: 'cambiada', cambiable: false };
+    if (m.devuelto) return { estado: 'devuelta', cambiable: false };
+    if (c.status === 'archived') return { estado: 'archivada', cambiable: false };
+    const pts = { puntos: Number(m.puntos) || 0, serviceId: typeof m.serviceId === 'string' ? m.serviceId : '' };
+    if (c.status === primera) return { estado: 'por-empezar', cambiable: m.tipo === 'puntos', ...pts };
+    return { estado: 'en-proceso', cambiable: false, ...pts };
+  };
   const pedidos = (await store.queryEquals(PTS.pedidos, 'clientId', clientId)).sort(masNuevo).slice(0, 20).map(p => ({
     id: p.id,
     estado: ESTADOS_PEDIDO.includes(p.estado) ? p.estado : 'agendado',
     origen: p.origen === 'portal' ? 'portal' : 'equipo',
     puntos: p.puntos || 0,
     fecha: p.fecha || '',
-    lineas: (p.lineas || []).map(l => ({ nombre: texto(l.nombre), cantidad: l.cantidad || 1, puntos: l.total !== undefined ? l.total : (l.puntos || 0) })),
+    lineas: (p.lineas || []).map(l => ({ serviceId: l.serviceId, nombre: texto(l.nombre), cantidad: l.cantidad || 1, puntos: l.total !== undefined ? l.total : (l.puntos || 0) })),
     nota: texto(p.nota, Puntos.LIMITES.nota),
     notaEquipo: texto(p.notaEquipo, Puntos.LIMITES.nota),
-    piezas: (p.piezas || []).map(x => ({ nombre: texto(x.nombre), fecha: x.fecha })),
+    piezas: (p.piezas || []).map(x => ({ cardId: x.cardId || '', nombre: texto(x.nombre), fecha: x.fecha, ...(x.cardId ? estadoPieza(x.cardId) : { estado: 'sin-tarjeta', cambiable: false }) })),
     devueltos: isPlain(p.cerrado) ? p.cerrado.puntos || 0 : 0,
+    ...(p.reemplazadoPor ? { reemplazadoPor: p.reemplazadoPor } : {}),
   }));
   const movimientos = (await store.queryEquals(PTS.movs, 'clientId', clientId)).sort(masNuevo).slice(0, 30)
     .map(m => ({ id: m.id, tipo: m.tipo, puntos: m.puntos, saldo: m.saldo, fecha: m.fecha, detalle: detallePortal(m) }));
-  return { disponible: r.disponible, porVencer: r.porVencer, items, pedidos, movimientos };
+  const sesion = await sesionDe(store, portal, data.token, data.sesion, nowIso);
+  const ficha = await store.get('frame_clients', clientId);
+  const acceso = await configAcceso(store);
+  return {
+    disponible: r.disponible, porVencer: r.porVencer, items, pedidos, movimientos,
+    dispositivo: { verificado: !!sesion, correo: acceso.correo && correoDe(ficha) ? correoOculto(correoDe(ficha)) : '' },
+  };
 });
 
 // Aviso en la campanita de quien agenda: el Dueño y los rangos con «Gastar
@@ -943,6 +972,11 @@ const portalOrder = asCall(async (store, auth, data, { now = () => new Date().to
   requirePlain(data, 'los datos');
   const portal = await portalDe(store, data.token);
   requireId(data.opId, 'la operación');
+  await exigirSesion(store, portal, data.token, data.sesion, now());
+  // Cambiar un pedido que sigue «enviado» (ADR-0006): en la misma
+  // transacción se cancela el viejo (sus puntos vuelven) y se aparta el nuevo.
+  const reemplaza = data.reemplaza === undefined || data.reemplaza === null ? '' : data.reemplaza;
+  if (reemplaza) requireId(reemplaza, 'el pedido que se cambia');
   const clientId = portal.clientId;
   // Sin < ni >: la nota llega a la tarjeta, cuyo muro lee HTML (una <img>
   // del cliente sería una imagen de afuera en la pantalla del equipo).
@@ -955,8 +989,8 @@ const portalOrder = asCall(async (store, auth, data, { now = () => new Date().to
   const titulo = tituloPedido(lineas);
   const pedidoId = `p-${data.opId}`;
   // Qué se pidió: reintentar el mismo opId con OTRO pedido no lo da por enviado.
-  const huella = JSON.stringify([lineas.map(l => [l.serviceId, l.cantidad]), nota]);
-  const abiertos = (await store.queryEquals(PTS.pedidos, 'clientId', clientId)).filter(p => p.estado === 'enviado' && p.id !== pedidoId);
+  const huella = JSON.stringify([lineas.map(l => [l.serviceId, l.cantidad]), nota, reemplaza]);
+  const abiertos = (await store.queryEquals(PTS.pedidos, 'clientId', clientId)).filter(p => p.estado === 'enviado' && p.id !== pedidoId && p.id !== reemplaza);
   if (abiertos.length >= PEDIDO.abiertos) {
     throw Object.assign(new Error(`Ya tenés ${abiertos.length} pedidos esperando: cuando los agenden podés enviar más`), { code: 'orders_limit' });
   }
@@ -975,17 +1009,35 @@ const portalOrder = asCall(async (store, auth, data, { now = () => new Date().to
       throw Object.assign(new Error(`Hoy ya enviaste ${enviadosHoy} pedidos: mañana podés enviar más`), { code: 'orders_limit' });
     }
     const v = Puntos.vencer(lotesDe(prev), hoy);
-    const g = Puntos.gastar(v.lotes, total, hoy);
+    let base = v.lotes;
+    const movsViejo = [];
+    let viejo = null;
+    if (reemplaza) {
+      viejo = await tx.get(PTS.pedidos, reemplaza);
+      if (!viejo || viejo.clientId !== clientId) throw new ServerError('not-found', 'Ese pedido no existe');
+      if (viejo.estado !== 'enviado') throw Object.assign(new Error('Ese pedido ya lo agendaron: cambiá sus piezas una por una mientras no hayan empezado'), { code: 'order_closed' });
+      const d = Puntos.devolver(base, viejo.asignacion, hoy);
+      base = d.lotes;
+      viejo.d = d;
+      if (d.puntos > 0) movsViejo.push({ id: `d-${reemplaza}`, tipo: 'devolucion', puntos: d.puntos, lotes: d.vuelven, ref: { pedidoId: reemplaza, titulo: clipT(`${texto(viejo.titulo) || 'Pedido'} · lo cambió el cliente`) } });
+    }
+    const g = Puntos.gastar(base, total, hoy);
     if (!g.ok) {
       throw Object.assign(new Error(`Te faltan ${g.falta} puntos: el pedido cuesta ${total} y tenés ${total - g.falta}`), { code: 'points_insufficient' });
+    }
+    if (viejo) {
+      const perdidos = viejo.d.perdidos.reduce((a, x) => a + x.puntos, 0);
+      tx.update(PTS.pedidos, reemplaza, { estado: 'cancelado', reemplazadoPor: pedidoId, cerrado: { puntos: viejo.d.puntos, perdidos, at: nowIso, by: 'portal' } });
     }
     tx.create(PTS.pedidos, pedidoId, {
       id: pedidoId, clientId, clientName: cliente.name, workspaceId: cliente.workspaceId,
       origen: 'portal', estado: 'enviado', titulo, lineas, puntos: total, asignacion: g.asignacion, nota, huella,
-      fecha: hoy, at: nowIso, by: 'portal',
+      fecha: hoy, at: nowIso, by: 'portal', ...(reemplaza ? { reemplaza } : {}),
     });
     const gasto = { id: `g-${pedidoId}`, tipo: 'gasto', puntos: -total, lotes: enContra(g.asignacion), ref: { pedidoId, titulo } };
-    registrarPuntos(tx, clientId, prev, g.lotes, [...v.movimientos, gasto], { hoy, at: nowIso, by: 'portal' }, { portal: { dia: hoy, pedidos: enviadosHoy + 1 } });
+    // Cambiar un pedido no gasta el cupo del día: no es un pedido más.
+    const cupo = reemplaza ? enviadosHoy : enviadosHoy + 1;
+    registrarPuntos(tx, clientId, prev, g.lotes, [...v.movimientos, ...movsViejo, gasto], { hoy, at: nowIso, by: 'portal' }, { portal: { dia: hoy, pedidos: cupo } });
     return { status: 'ok', pedidoId, puntos: total, titulo, saldo: sumaRestante(g.lotes) };
   });
   if (r.status === 'ok') await avisarPedido(store, ws, cliente, r, nowIso);
@@ -1021,6 +1073,7 @@ const portalCancel = asCall(async (store, auth, data, { now = () => new Date().t
   requirePlain(data, 'los datos');
   const portal = await portalDe(store, data.token);
   requireId(data.pedidoId, 'el pedido');
+  await exigirSesion(store, portal, data.token, data.sesion, now());
   return cerrarPedido(store, data.pedidoId, { clientId: portal.clientId, estado: 'cancelado', by: 'portal', nowIso: now() });
 });
 
@@ -1078,6 +1131,352 @@ const pointsInfo = asCall(async (store, auth) => {
 });
 
 // ── Worker del outbox ────────────────────────────────────────────
+// ── Acceso, cambio de ítem y comentarios del portal (ADR-0006, 2026-12-12) ──
+// El enlace sigue siendo la dirección y alcanza para MIRAR: avance, puntos,
+// pedidos y comentarios. Para ACTUAR (enviar, cambiar o cancelar un pedido,
+// cambiar una pieza, comentar) el cliente confirma una vez cada dispositivo
+// con un código de 6 dígitos que le llega al correo de su ficha, o que el
+// equipo le pasa por WhatsApp. Queda una sesión de 90 días en ese
+// dispositivo. El equipo las cierra todas desde la ficha; regenerar el
+// enlace también, porque la sesión va atada al token.
+//
+// Por qué no cuentas de Firebase Auth para clientes: mezclaría clientes con
+// las cuentas del equipo (todo registrado entra como «pendiente») y una
+// confusión al aprobar le daría a un cliente acceso al tablero.
+const ACC = { codigos: 'loopa_portal_codes', sesiones: 'loopa_portal_sessions', correo: 'mail' };
+const ACCESO = { codigoMin: 10, codigoEquipoMin: 60, porHora: 5, espera: 60, intentos: 5, sesionDias: 90 };
+const sha = (v) => crypto.createHash('sha256').update(String(v)).digest('hex');
+const SESION = /^[a-f0-9]{64}$/;
+const masMinutos = (iso, min) => new Date(new Date(iso).getTime() + min * 60000).toISOString();
+const correoDe = (ficha) => {
+  const e = ficha && typeof ficha.email === 'string' ? ficha.email.trim() : '';
+  return e.length <= 120 && /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(e) ? e : '';
+};
+const correoOculto = (e) => {
+  const [u, d] = e.split('@');
+  return `${u.slice(0, 1)}${'•'.repeat(Math.max(1, Math.min(6, u.length - 1)))}@${d}`;
+};
+// loopa_config/portal { correoActivo: true } se prende cuando la extensión
+// de correo (Trigger Email) ya manda. Sin eso, el código lo da el equipo.
+async function configAcceso(store) {
+  const c = await store.get(CONFIG, 'portal');
+  return { correo: !!(c && c.correoActivo === true) };
+}
+async function sesionDe(store, portal, token, sesion, nowIso) {
+  if (typeof sesion !== 'string' || !SESION.test(sesion)) return null;
+  const s = await store.get(ACC.sesiones, sha(sesion));
+  if (!s || s.token !== token || s.clientId !== portal.clientId || s.cerrada || !(s.vence > nowIso)) return null;
+  const ficha = await store.get('frame_clients', portal.clientId);
+  const desde = ficha && typeof ficha.portalSesionesDesde === 'string' ? ficha.portalSesionesDesde : '';
+  if (desde && !(s.creada > desde)) return null;
+  return s;
+}
+async function exigirSesion(store, portal, token, sesion, nowIso) {
+  const s = await sesionDe(store, portal, token, sesion, nowIso);
+  if (!s) throw Object.assign(new Error('Primero confirmá que sos vos con el código de acceso'), { code: 'device_not_verified' });
+  return s;
+}
+const nuevoCodigo = () => String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+
+// Guarda el código (sólo su huella) para ese enlace. El cliente pide como
+// mucho 5 por hora y uno por minuto; el equipo no tiene cupo.
+async function guardarCodigo(store, { token, clientId, codigo, minutos, origen, nowIso }) {
+  return store.transaction(async tx => {
+    const c = await tx.get(ACC.codigos, token);
+    const haceUnaHora = masMinutos(nowIso, -60);
+    const recientes = (c && Array.isArray(c.enviados) ? c.enviados : []).filter(t => typeof t === 'string' && t > haceUnaHora);
+    if (origen === 'cliente') {
+      if (recientes.length >= ACCESO.porHora) throw Object.assign(new Error('Ya pediste varios códigos: probá de nuevo en una hora'), { code: 'code_limit' });
+      const ultimo = recientes[recientes.length - 1];
+      if (ultimo && ultimo > masMinutos(nowIso, -ACCESO.espera / 60)) throw Object.assign(new Error('Esperá un minuto antes de pedir otro código'), { code: 'code_limit' });
+    }
+    const doc = {
+      token, clientId, huella: sha(`${token}:${codigo}`), vence: masMinutos(nowIso, minutos), intentos: 0, usado: false,
+      origen, enviados: origen === 'cliente' ? [...recientes, nowIso] : recientes, at: nowIso,
+    };
+    if (c) tx.update(ACC.codigos, token, doc);
+    else tx.create(ACC.codigos, token, doc);
+  });
+}
+
+// El cliente pide su código: llega al correo de su ficha.
+const portalCodigo = asCall(async (store, auth, data, { now = () => new Date().toISOString() } = {}) => {
+  requirePlain(data, 'los datos');
+  const portal = await portalDe(store, data.token);
+  const nowIso = now();
+  const acceso = await configAcceso(store);
+  const ficha = await store.get('frame_clients', portal.clientId);
+  const email = correoDe(ficha);
+  if (!acceso.correo || !email) {
+    throw Object.assign(new Error('Pedile tu código de acceso a Axioma Latam por WhatsApp'), { code: 'no_email' });
+  }
+  const codigo = nuevoCodigo();
+  await guardarCodigo(store, { token: data.token, clientId: portal.clientId, codigo, minutos: ACCESO.codigoMin, origen: 'cliente', nowIso });
+  const nombre = texto(portal.clientName, 80) || 'Hola';
+  await store.create(ACC.correo, `portal-${sha(`${data.token}:${nowIso}`).slice(0, 24)}`, {
+    to: [email],
+    message: {
+      subject: `Tu código de acceso: ${codigo}`,
+      text: `${nombre}:\n\nTu código para el portal de Axioma Latam es ${codigo}. Vence en ${ACCESO.codigoMin} minutos.\n\nSi no lo pediste vos, ignorá este correo: sin el código nadie puede hacer cambios en tu portal.\n\nAxioma Latam`,
+    },
+    portal: { clientId: portal.clientId }, at: nowIso,
+  });
+  return { status: 'sent', correo: correoOculto(email), minutos: ACCESO.codigoMin };
+});
+
+// El cliente escribe el código: si está bien, ese dispositivo queda
+// confirmado 90 días. La sesión viaja en cada llamada; acá sólo su huella.
+const portalVerificar = asCall(async (store, auth, data, { now = () => new Date().toISOString() } = {}) => {
+  requirePlain(data, 'los datos');
+  const portal = await portalDe(store, data.token);
+  const codigo = typeof data.codigo === 'string' ? data.codigo.replace(/\D/g, '') : '';
+  if (codigo.length !== 6) throw Object.assign(new Error('El código tiene 6 números'), { code: 'code_invalid' });
+  const nowIso = now();
+  const secreto = crypto.randomBytes(32).toString('hex');
+  const vence = masMinutos(nowIso, ACCESO.sesionDias * 24 * 60);
+  const r = await store.transaction(async tx => {
+    const c = await tx.get(ACC.codigos, data.token);
+    if (!c || c.clientId !== portal.clientId || c.usado || !(c.vence > nowIso)) return { error: 'El código venció o ya se usó: pedí otro' };
+    if ((c.intentos || 0) >= ACCESO.intentos) return { error: 'Demasiados intentos: pedí otro código' };
+    if (sha(`${data.token}:${codigo}`) !== c.huella) {
+      tx.update(ACC.codigos, data.token, { intentos: (c.intentos || 0) + 1 });
+      const quedan = ACCESO.intentos - (c.intentos || 0) - 1;
+      return { error: quedan > 0 ? `Ese código no es. Te ${quedan === 1 ? 'queda 1 intento' : `quedan ${quedan} intentos`}` : 'Demasiados intentos: pedí otro código' };
+    }
+    tx.update(ACC.codigos, data.token, { usado: true, usadoAt: nowIso });
+    const id = sha(secreto);
+    tx.create(ACC.sesiones, id, { id, token: data.token, clientId: portal.clientId, creada: nowIso, vence, origen: c.origen || 'cliente', cerrada: false });
+    return { ok: true };
+  });
+  if (r.error) throw Object.assign(new Error(r.error), { code: 'code_invalid' });
+  return { status: 'ok', sesion: secreto, vence };
+});
+
+// El cliente cierra la sesión de su dispositivo.
+const portalSalir = asCall(async (store, auth, data, { now = () => new Date().toISOString() } = {}) => {
+  requirePlain(data, 'los datos');
+  await portalDe(store, data.token);
+  if (typeof data.sesion !== 'string' || !SESION.test(data.sesion)) return { status: 'ok' };
+  const id = sha(data.sesion);
+  const nowIso = now();
+  await store.transaction(async tx => {
+    const s = await tx.get(ACC.sesiones, id);
+    if (s && s.token === data.token && !s.cerrada) tx.update(ACC.sesiones, id, { cerrada: true, cerradaAt: nowIso });
+  });
+  return { status: 'ok' };
+});
+
+// Quién del equipo maneja el acceso de un cliente: miembro activo de su
+// tablero con «Portal del cliente» o «Gastar puntos» (o admin).
+async function autorizarAcceso(store, auth, ws) {
+  if (!auth || typeof auth.uid !== 'string' || !auth.uid) throw new ServerError('unauthenticated', 'Iniciá sesión');
+  const user = await store.get('frame_users', auth.uid);
+  if (!user || user.status !== 'active') throw new ServerError('permission-denied', 'Tu cuenta no está aprobada');
+  if (user.platformAdmin === true) return auth.uid;
+  const p = isPlain(user.permisos) ? user.permisos : {};
+  if (!(p.portal === true || p.puntos === true)) throw new ServerError('permission-denied', 'Tu rango no maneja el portal del cliente');
+  if (!ws || !Array.isArray(ws.memberIds) || !ws.memberIds.includes(auth.uid)) throw new ServerError('permission-denied', 'No sos miembro del tablero del cliente');
+  return auth.uid;
+}
+
+// Desde la ficha: «Dar código por WhatsApp» (vale 60 minutos) o «Cerrar
+// sesiones del portal» (todo dispositivo confirmado antes deja de actuar).
+const portalAccesoEquipo = asCall(async (store, auth, data, { now = () => new Date().toISOString() } = {}) => {
+  requirePlain(data, 'los datos');
+  requireId(data.clientId, 'el cliente');
+  const nowIso = now();
+  const { ws } = await contextoDePedido(store, data.clientId, nowIso);
+  const uid = await autorizarAcceso(store, auth, ws);
+  const ficha = await store.get('frame_clients', data.clientId);
+  if (!ficha) throw new ServerError('not-found', 'Ese cliente no existe');
+  if (data.accion === 'cerrar') {
+    await store.transaction(async tx => { tx.update('frame_clients', data.clientId, { portalSesionesDesde: nowIso, portalSesionesPor: uid }); });
+    return { status: 'ok', desde: nowIso };
+  }
+  if (data.accion !== 'codigo') throw new ServerError('invalid-argument', 'Falta la acción');
+  const token = ficha.portalToken;
+  if (typeof token !== 'string' || !TOKEN_PORTAL.test(token) || ficha.portalPublished !== true) {
+    throw new ServerError('failed-precondition', 'Publicá el portal del cliente antes de dar un código');
+  }
+  const codigo = nuevoCodigo();
+  await guardarCodigo(store, { token, clientId: data.clientId, codigo, minutos: ACCESO.codigoEquipoMin, origen: 'equipo', nowIso });
+  return { status: 'ok', codigo, minutos: ACCESO.codigoEquipoMin };
+});
+
+// Aviso en la campanita a quienes trabajan al cliente. `tambien`: uids que
+// lo reciben aunque no gasten puntos (los asignados de la tarjeta).
+async function avisarEquipo(store, ws, cliente, aviso, tambien = []) {
+  try {
+    for (const uid of [...new Set([...(ws.memberIds || []), ...tambien])]) {
+      if (typeof uid !== 'string' || !uid || uid.includes('/') || !(ws.memberIds || []).includes(uid)) continue;
+      const u = await store.get('frame_users', uid);
+      if (!u || u.status !== 'active') continue;
+      const gestiona = u.platformAdmin === true || (isPlain(u.permisos) && u.permisos.puntos === true);
+      if (!gestiona && !tambien.includes(uid)) continue;
+      const col = `frame_notifications/${uid}/items`;
+      if (await store.get(col, aviso.id)) continue;
+      await store.create(col, aviso.id, { ...aviso, workspaceId: cliente.workspaceId, senderId: 'portal', read: false });
+    }
+  } catch (err) {
+    console.error('Aviso del portal', aviso.id, err && err.message);
+  }
+}
+
+// Las partes de lotes de una pieza, juntando las del mismo lote.
+const juntarPartes = (a, b) => {
+  const m = new Map();
+  for (const x of [...a, ...b]) m.set(x.loteId, (m.get(x.loteId) || 0) + x.puntos);
+  return [...m].map(([loteId, puntos]) => ({ loteId, puntos }));
+};
+
+// El cliente cambia una pieza agendada por otro ítem, mientras su tarjeta
+// siga en la primera columna (la misma regla que «devolver puntos»).
+// Los puntos que la pieza ya tenía apartados se quedan en la pieza nueva
+// (así no le vencen por cambiar). Si el ítem nuevo vale más, se aparta la
+// diferencia del saldo; si vale menos, la diferencia vuelve a sus lotes,
+// empezando por los que vencen más tarde. La tarjeta vieja se archiva y se
+// crea otra en la primera columna, con fecha no antes de hoy + sus días.
+const portalSwap = asCall(async (store, auth, data, { now = () => new Date().toISOString() } = {}) => {
+  requirePlain(data, 'los datos');
+  const portal = await portalDe(store, data.token);
+  requireId(data.cardId, 'la pieza');
+  requireId(data.opId, 'la operación');
+  const nowIso = now();
+  await exigirSesion(store, portal, data.token, data.sesion, nowIso);
+  const clientId = portal.clientId;
+  const [linea] = await lineasDePedido(store, [{ serviceId: data.serviceId, cantidad: 1 }], clientId);
+  const { hoy, cliente, ws } = await contextoDePedido(store, clientId, nowIso);
+  if (!cliente || !ws || !ws.memberIds.length) throw new ServerError('failed-precondition', 'Este portal todavía no maneja puntos');
+  const primera = (ws.statusIds && ws.statusIds[0]) || 'briefing';
+  const r = await store.transaction(async tx => {
+    const card = await tx.get('frame_projects', data.cardId);
+    const prev = await tx.get(PTS.saldo, clientId);
+    if (!card || card.clientId !== clientId || !isPlain(card.modalidad) || card.modalidad.tipo !== 'puntos') throw new ServerError('not-found', 'Esa pieza no está en tus pedidos');
+    const m = card.modalidad;
+    if (m.cambiado) {
+      if (m.cambiado.opId === data.opId) return { status: 'duplicate', cardId: m.cambiado.por };
+      throw Object.assign(new Error('Esa pieza ya la cambiaste'), { code: 'swap_invalid' });
+    }
+    if (m.devuelto || card.status === 'archived') throw Object.assign(new Error('Esa pieza ya no está activa'), { code: 'swap_invalid' });
+    if (card.status !== primera) throw Object.assign(new Error('El equipo ya empezó esa pieza: ya no se puede cambiar'), { code: 'points_in_production' });
+    if (linea.serviceId === m.serviceId) throw Object.assign(new Error('Elegí un ítem distinto al que ya tiene'), { code: 'swap_invalid' });
+    const pedido = m.pedidoId ? await tx.get(PTS.pedidos, m.pedidoId) : null;
+
+    const v = Puntos.vencer(lotesDe(prev), hoy);
+    let lotes = v.lotes;
+    const movs = [...v.movimientos];
+    const viejas = (Array.isArray(m.lotes) ? m.lotes : []).filter(a => a && typeof a.loteId === 'string' && a.puntos > 0);
+    const antes = viejas.reduce((a, x) => a + x.puntos, 0);
+    const titulo = clipT(`Cambio: ${texto(m.nombre) || 'pieza'} por ${linea.nombre}`);
+    const ref = { pedidoId: m.pedidoId || '', cardId: card.id, titulo };
+    let partes;
+    let extra = 0;
+    let devueltos = 0;
+    let perdidos = 0;
+    if (linea.puntos >= antes) {
+      extra = linea.puntos - antes;
+      partes = viejas.map(x => ({ ...x }));
+      if (extra > 0) {
+        const g = Puntos.gastar(lotes, extra, hoy);
+        if (!g.ok) throw Object.assign(new Error(`Te faltan ${g.falta} puntos para este cambio`), { code: 'points_insufficient' });
+        lotes = g.lotes;
+        partes = juntarPartes(partes, g.asignacion);
+        movs.push({ id: `g-s-${data.opId}`, tipo: 'gasto', puntos: -extra, lotes: enContra(g.asignacion), ref });
+      }
+    } else {
+      // Se queda en la pieza lo que vence antes; vuelve al saldo lo que dura más.
+      const vence = new Map(lotes.map(l => [l.id, l.vence || '9999-12-31']));
+      const orden = [...viejas].sort((a, b) => ((vence.get(a.loteId) || '0000') < (vence.get(b.loteId) || '0000') ? -1 : 1));
+      let falta = linea.puntos;
+      partes = [];
+      const vuelve = [];
+      for (const x of orden) {
+        const k = Math.min(x.puntos, falta);
+        if (k > 0) partes.push({ loteId: x.loteId, puntos: k });
+        if (x.puntos - k > 0) vuelve.push({ loteId: x.loteId, puntos: x.puntos - k });
+        falta -= k;
+      }
+      const d = Puntos.devolver(lotes, vuelve, hoy);
+      lotes = d.lotes;
+      devueltos = d.puntos;
+      perdidos = d.perdidos.reduce((a, x) => a + x.puntos, 0);
+      if (d.puntos > 0) movs.push({ id: `d-s-${data.opId}`, tipo: 'devolucion', puntos: d.puntos, lotes: d.vuelven, ref });
+    }
+
+    const antesFecha = Puntos.fechaReal(card.deadline) ? card.deadline : hoy;
+    const minima = Puntos.sumarDias(hoy, linea.dias);
+    const fecha = antesFecha > minima ? antesFecha : minima;
+    const pieza = {
+      key: `s-${data.opId}`, lineId: `s-${data.opId}`, n: 1, total: 1, fecha,
+      serviceId: linea.serviceId, servicio: linea.nombre, nombre: linea.nombre,
+      puntos: linea.puntos, dias: linea.dias, tipo: linea.tipo, detalle: linea.detalle, proceso: Array.isArray(linea.proceso) ? linea.proceso : [],
+    };
+    const [nuevaId] = crearTarjetas(tx, { pedidoId: m.pedidoId || `suelta-${card.id}`, origen: 'portal', nota: '', clientId, cliente, ws, inicio: hoy, piezas: [pieza], partes: [partes] });
+    tx.update('frame_projects', card.id, {
+      status: 'archived', clientVisible: false,
+      modalidad: { ...m, cambiado: { por: nuevaId, opId: data.opId, servicio: linea.nombre, at: nowIso, by: 'portal' } },
+    });
+    if (pedido) {
+      const piezas = (pedido.piezas || []).map(x => (x.cardId === card.id ? { key: pieza.key, nombre: pieza.nombre, fecha, cardId: nuevaId } : x));
+      const cardIds = (pedido.cardIds || []).map(id => (id === card.id ? nuevaId : id));
+      const cambios = [...(Array.isArray(pedido.cambios) ? pedido.cambios : []), { de: card.id, a: nuevaId, antes: texto(m.nombre), despues: linea.nombre, at: nowIso }].slice(-100);
+      tx.update(PTS.pedidos, pedido.id, { piezas, cardIds, cambios, puntos: (pedido.puntos || 0) + linea.puntos - antes });
+    }
+    if (movs.length || cambiaron(lotesDe(prev), lotes)) registrarPuntos(tx, clientId, prev, lotes, movs, { hoy, at: nowIso, by: 'portal' });
+    return { status: 'ok', cardId: nuevaId, extra, devueltos, perdidos, fecha, saldo: sumaRestante(lotes), antes: texto(m.nombre), despues: linea.nombre, asignados: card.assignees || [] };
+  });
+  if (r.status === 'ok') {
+    await avisarEquipo(store, ws, cliente, {
+      id: `cambio-${r.cardId}`.slice(0, 120), type: 'pedido', body: clipT(`${cliente.name} cambió «${r.antes}» por «${r.despues}»`),
+      projectTitle: r.despues, projectId: r.cardId, createdAt: nowIso,
+    }, Array.isArray(r.asignados) ? r.asignados : []);
+  }
+  return { status: r.status, cardId: r.cardId, ...(r.status === 'ok' ? { extra: r.extra, devueltos: r.devueltos, perdidos: r.perdidos, fecha: r.fecha, saldo: r.saldo } : {}) };
+});
+
+// El cliente comenta una tarjeta. Antes escribía directo en Firestore con
+// el enlace; ahora pasa por acá: pide dispositivo confirmado, deja el
+// comentario con su nombre de portal y avisa a quienes lo trabajan.
+const URL_ADJUNTO = 'https://firebasestorage.googleapis.com/';
+const portalComment = asCall(async (store, auth, data, { now = () => new Date().toISOString() } = {}) => {
+  requirePlain(data, 'los datos');
+  const portal = await portalDe(store, data.token);
+  requireId(data.projectId, 'el trabajo');
+  requireId(data.opId, 'la operación');
+  const nowIso = now();
+  await exigirSesion(store, portal, data.token, data.sesion, nowIso);
+  if (!(Array.isArray(portal.taskIds) && portal.taskIds.includes(data.projectId))) {
+    throw Object.assign(new Error('Ese trabajo no está en tu portal'), { code: 'comment_invalid' });
+  }
+  const text = typeof data.text === 'string' ? data.text.trim().slice(0, 2000) : '';
+  let adjunto = {};
+  if (data.attachmentUrl !== undefined && data.attachmentUrl !== null && data.attachmentUrl !== '') {
+    const url = String(data.attachmentUrl);
+    // Sólo una imagen que el portal subió a la carpeta de ESTE trabajo.
+    const carpeta = encodeURIComponent(`frame-client-comments/${data.token}/${data.projectId}/`);
+    if (url.length > 2000 || !url.startsWith(URL_ADJUNTO) || !url.includes(`/o/${carpeta}`)) {
+      throw Object.assign(new Error('Esa imagen no se puede adjuntar'), { code: 'comment_invalid' });
+    }
+    adjunto = { attachmentUrl: url, attachmentName: texto(data.attachmentName, 200) || 'Imagen' };
+  }
+  if (!text && !adjunto.attachmentUrl) throw Object.assign(new Error('Escribí tu comentario'), { code: 'comment_invalid' });
+  const id = `pc${sha(`${data.token}:${data.opId}`).slice(0, 24)}`;
+  const col = `frame_client_portals/${data.token}/comments`;
+  if (await store.get(col, id)) return { status: 'duplicate', id };
+  await store.create(col, id, {
+    id, projectId: data.projectId, authorType: 'client', authorName: texto(portal.clientName, 80) || 'Cliente', text, at: nowIso, ...adjunto,
+  });
+  const card = await store.get('frame_projects', data.projectId);
+  const { cliente, ws } = await contextoDePedido(store, portal.clientId, nowIso);
+  if (card && cliente && ws) {
+    await avisarEquipo(store, ws, cliente, {
+      id: `comentario-${id}`.slice(0, 120), type: 'comentario-cliente', body: clipT(`${cliente.name} comentó: ${text || 'una imagen'}`),
+      projectTitle: texto(card.title), projectId: card.id, createdAt: nowIso,
+    }, Array.isArray(card.assignees) ? card.assignees : []);
+  }
+  return { status: 'ok', id };
+});
+
 async function onEventCreated(store, eventId, { now = () => new Date().toISOString(), workerId = 'fn-event' } = {}) {
   const ev = await store.get(COLLECTIONS.events, eventId);
   if (!ev) return { status: 'missing' };
@@ -1117,4 +1516,5 @@ module.exports = {
   ServerError, toServerError, authorizeCommercial, createSale, updateSale, addPayment, removePayment, saveClient, saveService, loadContext, onEventCreated, sweep,
   sincronizarPuntosDeVenta, pointsAdjust, pointsInfo, pointsOrder, pointsRefund, pointsCatalog,
   pointsSchedule, pointsReturn, portalPoints, portalOrder, portalCancel,
+  portalCodigo, portalVerificar, portalSalir, portalAccesoEquipo, portalSwap, portalComment,
 };

@@ -45,3 +45,23 @@
 .pp-link:hover { text-decoration: underline; }
 .pp-movs { margin-top: 18px; }
 .pp-movs .fc-mov { margin-top: 6px; }
+
+/* ADR-0006 · estilos nuevos del portal. Pegar junto a los de .pp-* */
+.pp-codigo { width: 100%; font-size: 28px; letter-spacing: .35em; text-align: center; padding: 12px; border-radius: 12px;
+  border: 1px solid var(--border); background: var(--surface-2); font-variant-numeric: tabular-nums; }
+.pp-item-que { margin-top: 6px; font-size: 12px; line-height: 1.45; color: var(--text-muted); }
+.pp-item-que p { margin: 0 0 4px; }
+.pp-item-que ul { margin: 6px 0 0; padding-left: 18px; }
+.pp-item-que li { margin: 2px 0; }
+.pp-piezas { margin-top: 10px; display: grid; gap: 8px; }
+.pp-pieza { padding: 10px 12px; border-radius: 10px; background: var(--surface-2); }
+.pp-pieza-cab, .pp-pieza-fase { display: flex; justify-content: space-between; gap: 10px; font-size: 12px; }
+.pp-pieza-nombre { font-weight: 600; }
+.pp-pieza-fecha, .pp-pieza-fase { color: var(--text-muted); }
+.pp-pieza-fase { margin: 4px 0 6px; }
+.pp-cambio { margin-top: 8px; display: grid; gap: 6px; }
+.pp-cambio-op { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; text-align: left; padding: 8px 10px;
+  border-radius: 8px; border: 1px solid var(--border); background: var(--surface-1); font-size: 13px; }
+.pp-cambio-op small { color: var(--text-muted); font-size: 11px; }
+.pp-cambio-op:disabled { opacity: .45; }
+.pc-acceso { margin-top: 10px; }

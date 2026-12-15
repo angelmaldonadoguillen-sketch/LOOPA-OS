@@ -61,6 +61,13 @@ exports.loopaPointsReturn = callable('loopaPointsReturn', server.pointsReturn);
 exports.loopaPortalPoints = callable('loopaPortalPoints', server.portalPoints);
 exports.loopaPortalOrder = callable('loopaPortalOrder', server.portalOrder);
 exports.loopaPortalCancel = callable('loopaPortalCancel', server.portalCancel);
+// ADR-0006: acceso con código, cambio de pieza y comentarios del cliente.
+exports.loopaPortalCodigo = callable('loopaPortalCodigo', server.portalCodigo);
+exports.loopaPortalVerificar = callable('loopaPortalVerificar', server.portalVerificar);
+exports.loopaPortalSalir = callable('loopaPortalSalir', server.portalSalir);
+exports.loopaPortalAccesoEquipo = callable('loopaPortalAccesoEquipo', server.portalAccesoEquipo);
+exports.loopaPortalSwap = callable('loopaPortalSwap', server.portalSwap);
+exports.loopaPortalComment = callable('loopaPortalComment', server.portalComment);
 
 // El outbox: cada evento nuevo se procesa enseguida (y la cola de su venta).
 // Sin retry automático: si falla, el evento queda pendiente o con backoff y

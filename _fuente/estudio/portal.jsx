@@ -85,6 +85,9 @@ const buildClientPortalDocument = (client, projects, workspace, published = clie
     // Visible por defecto: al publicar un cliente entran todas sus tareas.
     // Sólo se excluye una cuando el creativo lo decide explícitamente.
     .filter(project => String(project.client || '').trim().toLowerCase() === name && project.clientVisible !== false)
+    // Una pieza por puntos que se devolvió o se cambió queda archivada: no es
+    // un trabajo entregado y no se muestra (ADR-0006). Antes salía como lista.
+    .filter(project => !(project.modalidad && (project.modalidad.devuelto || project.modalidad.cambiado)))
     .map(project => {
       const checklist = project.checklist || [];
       const completed = checklist.filter(item => item.done).length;
@@ -108,6 +111,11 @@ const buildClientPortalDocument = (client, projects, workspace, published = clie
         // dibujarla mal.
         phaseIndex: isClosed(project) ? etiquetasFases.length : fases.indexOf(project.status),
         cover: portadaDe(project),
+        // Pieza pedida con puntos: de qué pedido es, para agruparla en «Tus pedidos».
+        ...(project.modalidad && project.modalidad.tipo === 'puntos' ? {
+          pedidoId: String(project.modalidad.pedidoId || '').slice(0, 140),
+          puntos: Number(project.modalidad.puntos) || 0,
+        } : {}),
         deliverables: (project.deliverables || []).filter(item => compartido(item) && !esImagenDelBrief(item)).map(item => ({
           name: String(item.name || 'Entregable'),
           kind: String(item.kind || 'file'),
@@ -209,7 +217,108 @@ const ESTADO_PEDIDO_PORTAL = {
 const volvio = (n) => (Number(n) === 1 ? 'volvió' : 'volvieron');
 const queDelPedido = (p) => (p.lineas || []).map(l => (l.cantidad > 1 ? `${l.nombre} ×${l.cantidad}` : l.nombre)).join(' + ');
 
-const PortalPuntos = ({ token }) => {
+// ── Acceso del dispositivo (ADR-0006) ────────────────────────────
+// El enlace alcanza para mirar. Para pedir, cambiar, cancelar o comentar,
+// el cliente confirma este dispositivo una vez con un código de 6 números
+// (al correo de su ficha, o el que le pasa el equipo por WhatsApp). La
+// sesión vive 90 días en este navegador; el servidor la puede cerrar.
+const CLAVE_SESION = (token) => `loopa-portal-sesion:${token}`;
+const leerSesion = (token) => { try { return window.localStorage.getItem(CLAVE_SESION(token)) || ''; } catch { return ''; } };
+const guardarSesion = (token, s) => {
+  try { if (s) window.localStorage.setItem(CLAVE_SESION(token), s); else window.localStorage.removeItem(CLAVE_SESION(token)); } catch { /* modo privado: dura lo que la pestaña */ }
+};
+const llamarPortal = (fn, data) => window.functions.httpsCallable(fn)(data).then(r => (r && r.data) || {});
+const codigoDeError = (e) => (e && e.details && e.details.code) || '';
+
+const VerificarDispositivo = ({ token, onListo, onCerrar }) => {
+  const [paso, setPaso] = React.useState('inicio'); // inicio | codigo
+  const [correo, setCorreo] = React.useState('');
+  const [porWhatsapp, setPorWhatsapp] = React.useState(false);
+  const [codigo, setCodigo] = React.useState('');
+  const [ocupado, setOcupado] = React.useState(false);
+  const [error, setError] = React.useState('');
+
+  const pedir = async () => {
+    if (ocupado) return;
+    setOcupado(true); setError('');
+    try {
+      const r = await llamarPortal('loopaPortalCodigo', { token });
+      setCorreo(r.correo || ''); setPorWhatsapp(false); setPaso('codigo');
+    } catch (e) {
+      if (codigoDeError(e) === 'no_email') { setPorWhatsapp(true); setPaso('codigo'); }
+      else setError((e && e.message) || 'No se pudo enviar el código. Probá de nuevo.');
+    } finally { setOcupado(false); }
+  };
+  const verificar = async () => {
+    const c = codigo.replace(/\D/g, '');
+    if (c.length !== 6 || ocupado) return;
+    setOcupado(true); setError('');
+    try {
+      const r = await llamarPortal('loopaPortalVerificar', { token, codigo: c });
+      guardarSesion(token, r.sesion);
+      onListo(r.sesion);
+    } catch (e) {
+      setError((e && e.message) || 'No se pudo confirmar el código.');
+    } finally { setOcupado(false); }
+  };
+
+  return (
+    <div className="fixed inset-0 z-[70] backdrop flex items-center justify-center p-4" onClick={onCerrar} role="dialog" aria-label="Confirmar que sos vos">
+      <div className="surf-panel max-w-md w-full p-6 sm:p-8" onClick={e => e.stopPropagation()}>
+        <h2 className="font-display text-xl font-bold mb-2">Confirmá que sos vos</h2>
+        {paso === 'inicio' ? (
+          <>
+            <p className="text-[13px] leading-relaxed mb-5" style={{ color: 'var(--text-muted)' }}>
+              Para pedir, cambiar o comentar, confirmamos este dispositivo una sola vez con un código de 6 números. Después queda listo por 90 días.
+            </p>
+            {error && <div className="fc-ajuste-error mb-3" role="alert">{error}</div>}
+            <div className="pp-acciones">
+              <button className="fc-boton primario" disabled={ocupado} onClick={pedir}>{ocupado ? 'Enviando…' : 'Enviarme el código'}</button>
+              <button className="fc-boton" onClick={() => { setPorWhatsapp(true); setPaso('codigo'); }}>Ya tengo un código</button>
+            </div>
+          </>
+        ) : (
+          <>
+            <p className="text-[13px] leading-relaxed mb-4" style={{ color: 'var(--text-muted)' }}>
+              {porWhatsapp
+                ? 'Escribí el código que te pasó el equipo de Axioma Latam. Si no lo tenés, pedíselo por WhatsApp.'
+                : `Te mandamos el código a ${correo}. Vence en 10 minutos.`}
+            </p>
+            <input className="pp-codigo" inputMode="numeric" autoComplete="one-time-code" maxLength={7} placeholder="000000" aria-label="Código de 6 números"
+              value={codigo} disabled={ocupado} onChange={e => setCodigo(e.target.value.replace(/[^\d ]/g, ''))}
+              onKeyDown={e => { if (e.key === 'Enter') verificar(); }} />
+            {error && <div className="fc-ajuste-error mt-3" role="alert">{error}</div>}
+            <div className="pp-acciones mt-4">
+              <button className="fc-boton primario" disabled={ocupado || codigo.replace(/\D/g, '').length !== 6} onClick={verificar}>{ocupado ? 'Confirmando…' : 'Confirmar'}</button>
+              {!porWhatsapp && <button className="fc-boton" disabled={ocupado} onClick={pedir}>Mandar otro</button>}
+              <button className="fc-boton" disabled={ocupado} onClick={onCerrar}>Ahora no</button>
+            </div>
+          </>
+        )}
+        <p className="text-[11px] mt-5" style={{ color: 'var(--text-dim)' }}>Sin el código, quien tenga tu enlace sólo puede mirar el avance: no puede pedir ni cambiar nada.</p>
+      </div>
+    </div>
+  );
+};
+
+const ESTADO_PIEZA = { 'por-empezar': 'Por empezar', 'en-proceso': 'En proceso', cambiada: 'Cambiada', devuelta: 'Devuelta', archivada: 'Archivada', 'sin-tarjeta': '' };
+const diferencia = (n) => (n > 0 ? `usa ${ptsTxt(n)} más` : n < 0 ? `te ${-n === 1 ? 'vuelve' : 'vuelven'} ${ptsTxt(-n)}` : 'mismos puntos');
+
+// Qué es y qué incluye un ítem, para que el cliente sepa qué está pidiendo.
+const QueIncluye = ({ it }) => {
+  const [ver, setVer] = React.useState(false);
+  const incluye = Array.isArray(it.incluye) ? it.incluye : [];
+  if (!it.que && !incluye.length) return null;
+  return (
+    <div className="pp-item-que">
+      {it.que && <p>{it.que}</p>}
+      {incluye.length > 0 && <button className="pp-link" aria-expanded={ver} onClick={() => setVer(v => !v)}>{ver ? 'Ocultar qué incluye' : 'Qué incluye'}</button>}
+      {ver && <ul>{incluye.map((l, i) => <li key={i}>{l}</li>)}</ul>}
+    </div>
+  );
+};
+
+const PortalPuntos = ({ token, tasks = [], sesion = '', pedirAcceso, sesionCaida }) => {
   const [info, setInfo] = React.useState(null); // null: cargando; false: sin puntos
   const [abierto, setAbierto] = React.useState(false);
   const [cant, setCant] = React.useState({});
@@ -217,19 +326,35 @@ const PortalPuntos = ({ token }) => {
   // Una operación por pedido: si la red corta y se reintenta igual, no se envía
   // dos veces; si el cliente cambia el pedido, es otra operación.
   const [opId, setOpId] = React.useState(nuevoOpId);
+  const [reemplaza, setReemplaza] = React.useState(null); // pedido «enviado» que se está cambiando
   const [enviando, setEnviando] = React.useState(false);
   const [error, setError] = React.useState('');
   const [aviso, setAviso] = React.useState('');
   const [confirmar, setConfirmar] = React.useState('');
   const [cancelando, setCancelando] = React.useState('');
   const [verMovs, setVerMovs] = React.useState(false);
+  const [cambiando, setCambiando] = React.useState(null); // pieza que se está cambiando
+  const [swapOp, setSwapOp] = React.useState(nuevoOpId);
 
-  const llamar = (fn, data) => window.functions.httpsCallable(fn)({ token, ...data }).then(r => (r && r.data) || {});
+  const llamar = (fn, data) => llamarPortal(fn, { token, sesion, ...data });
   const cargar = React.useCallback(() => {
     if (!window.functions) { setInfo(false); return Promise.resolve(); }
-    return llamar('loopaPortalPoints', {}).then(d => setInfo(d), () => setInfo(false));
-  }, [token]);
+    return llamar('loopaPortalPoints', {}).then(d => {
+      setInfo(d);
+      if (sesion && d.dispositivo && d.dispositivo.verificado === false && sesionCaida) sesionCaida();
+    }, () => setInfo(false));
+  }, [token, sesion]);
   React.useEffect(() => { cargar(); }, [cargar]);
+
+  // Toda acción pide el dispositivo confirmado. Si la sesión venció o el
+  // equipo la cerró, se vuelve a pedir el código y lo elegido se queda.
+  const conAcceso = async (fn) => {
+    if (!sesion) { pedirAcceso(); return; }
+    try { await fn(); } catch (e) {
+      if (codigoDeError(e) === 'device_not_verified') { sesionCaida && sesionCaida(); pedirAcceso(); return; }
+      setError((e && e.message) || 'No se pudo completar. Probá de nuevo.');
+    }
+  };
 
   if (!info) return null;
   const items = info.items || [];
@@ -237,28 +362,34 @@ const PortalPuntos = ({ token }) => {
   const movs = info.movimientos || [];
   if (!(info.disponible > 0) && !pedidos.length && !movs.length) return null;
 
+  const porId = new Map(items.map(it => [it.id, it]));
   const lineas = items.filter(it => cant[it.id] > 0).map(it => ({ it, cantidad: cant[it.id] }));
   const total = lineas.reduce((a, l) => a + l.it.puntos * l.cantidad, 0);
-  const quedan = info.disponible - total;
+  // Al cambiar un pedido enviado, sus puntos vuelven antes de apartar el nuevo.
+  const disponible = info.disponible + (reemplaza ? reemplaza.puntos : 0);
+  const quedan = disponible - total;
   const proximo = (info.porVencer || [])[0];
-  // En naranja sólo cuando faltan dos semanas o menos: antes es un dato, no un apuro.
   const hoy0 = new Date(); hoy0.setHours(0, 0, 0, 0);
   const urgeVencer = !!proximo && (new Date(`${proximo.vence}T00:00`) - hoy0) / 86400000 <= 14;
   const cambiar = (it, d) => { setError(''); setOpId(nuevoOpId()); setCant(c => ({ ...c, [it.id]: Math.max(0, Math.min(50, (c[it.id] || 0) + d)) })); };
+  const tareaDe = new Map((tasks || []).map(t => [t.id, t]));
 
-  const enviar = async () => {
+  const enviar = () => conAcceso(async () => {
     if (!total || quedan < 0 || enviando) return;
     setEnviando(true); setError('');
     try {
-      const r = await llamar('loopaPortalOrder', { opId, lineas: lineas.map(l => ({ serviceId: l.it.id, cantidad: l.cantidad })), nota: nota.trim() });
-      setAviso(`Listo: enviaste tu pedido de ${ptsTxt(r.puntos || total)}. Cuando el equipo lo agende, sus piezas aparecen en «Tus trabajos».`);
-      setCant({}); setNota(''); setOpId(nuevoOpId()); setAbierto(false);
+      const r = await llamar('loopaPortalOrder', {
+        opId, lineas: lineas.map(l => ({ serviceId: l.it.id, cantidad: l.cantidad })), nota: nota.trim(),
+        ...(reemplaza ? { reemplaza: reemplaza.id } : {}),
+      });
+      setAviso(reemplaza
+        ? `Listo: cambiaste tu pedido. Ahora usa ${ptsTxt(r.puntos || total)}.`
+        : `Listo: enviaste tu pedido de ${ptsTxt(r.puntos || total)}. Cuando el equipo lo agende, sus piezas aparecen en «Tus trabajos».`);
+      setCant({}); setNota(''); setOpId(nuevoOpId()); setAbierto(false); setReemplaza(null);
       await cargar();
-    } catch (e) {
-      setError((e && e.message) || 'No se pudo enviar el pedido. Probá de nuevo.');
     } finally { setEnviando(false); }
-  };
-  const cancelar = async (p) => {
+  });
+  const cancelar = (p) => conAcceso(async () => {
     if (cancelando) return;
     setCancelando(p.id); setError('');
     try {
@@ -268,10 +399,29 @@ const PortalPuntos = ({ token }) => {
         : 'Cancelaste el pedido. Sus puntos ya no estaban vigentes, así que no vuelven a tu saldo.');
       setConfirmar('');
       await cargar();
-    } catch (e) {
-      setError((e && e.message) || 'No se pudo cancelar el pedido.');
     } finally { setCancelando(''); }
+  });
+  const cambiarPedido = (p) => {
+    if (!sesion) { pedirAcceso(); return; }
+    const c = {};
+    (p.lineas || []).forEach(l => { if (l.serviceId && porId.has(l.serviceId)) c[l.serviceId] = (c[l.serviceId] || 0) + (l.cantidad || 1); });
+    setCant(c); setNota(p.nota || ''); setReemplaza(p); setOpId(nuevoOpId()); setAbierto(true); setAviso(''); setError('');
   };
+  const cambiarPieza = (pieza, it) => conAcceso(async () => {
+    if (enviando) return;
+    setEnviando(true); setError('');
+    try {
+      const r = await llamar('loopaPortalSwap', { opId: swapOp, cardId: pieza.cardId, serviceId: it.id });
+      const partes = [`Listo: cambiaste «${pieza.nombre}» por «${it.nombre}».`];
+      if (r.extra > 0) partes.push(`Usó ${ptsTxt(r.extra)} más de tu saldo.`);
+      if (r.devueltos > 0) partes.push(`${ptsTxt(r.devueltos)} ${volvio(r.devueltos)} a tu saldo.`);
+      if (r.perdidos > 0) partes.push(`${ptsTxt(r.perdidos)} ya estaban vencidos y no vuelven.`);
+      if (r.fecha) partes.push(`Nueva fecha: ${fmtDate(r.fecha)}.`);
+      setAviso(partes.join(' '));
+      setCambiando(null); setSwapOp(nuevoOpId());
+      await cargar();
+    } finally { setEnviando(false); }
+  });
 
   return (
     <section className="mb-10 pp" data-test="portal-puntos">
@@ -286,7 +436,7 @@ const PortalPuntos = ({ token }) => {
             <div className="text-[13px] mt-1" style={{ color: 'var(--text-muted)' }}>{info.disponible === 1 ? 'punto disponible' : 'puntos disponibles'}</div>
           </div>
           {!abierto && info.disponible > 0 && items.length > 0 && (
-            <button className="fc-boton primario pp-repartir" onClick={() => { setAbierto(true); setAviso(''); setError(''); }}>Repartir mis puntos</button>
+            <button className="fc-boton primario pp-repartir" onClick={() => { setAbierto(true); setReemplaza(null); setAviso(''); setError(''); }}>Repartir mis puntos</button>
           )}
         </div>
         {aviso && <div className="pp-aviso" role="status">{aviso}</div>}
@@ -294,13 +444,18 @@ const PortalPuntos = ({ token }) => {
 
         {abierto && (
           <div className="pp-repartidor">
-            <p className="text-[13px]" style={{ color: 'var(--text-muted)' }}>Elegí cuántas piezas querés de cada cosa. Los puntos quedan apartados y el equipo agenda las fechas.</p>
+            <p className="text-[13px]" style={{ color: 'var(--text-muted)' }}>
+              {reemplaza
+                ? 'Estás cambiando un pedido que todavía no agendaron. Ajustá las cantidades: sus puntos vuelven y se aparta lo nuevo.'
+                : 'Elegí cuántas piezas querés de cada cosa. Los puntos quedan apartados y el equipo agenda las fechas.'}
+            </p>
             <div className="pp-items">
               {items.map(it => (
                 <div key={it.id} className={`pp-item ${cant[it.id] ? 'on' : ''}`}>
                   <div className="min-w-0">
                     <div className="pp-item-nombre">{it.nombre}</div>
                     <div className="pp-item-sub">{ptsTxt(it.puntos)}{it.detalle ? ` · ${it.detalle}` : ''}</div>
+                    <QueIncluye it={it} />
                   </div>
                   <span className="fc-pedido-cant">
                     <button aria-label={`Quitar ${it.nombre}`} disabled={!cant[it.id] || enviando} onClick={() => cambiar(it, -1)}>−</button>
@@ -318,8 +473,8 @@ const PortalPuntos = ({ token }) => {
             </div>
             {error && <div className="fc-ajuste-error" role="alert">{error}</div>}
             <div className="pp-acciones">
-              <button className="fc-boton primario" disabled={!total || quedan < 0 || enviando} onClick={enviar}>{enviando ? 'Enviando…' : 'Enviar pedido'}</button>
-              <button className="fc-boton" disabled={enviando} onClick={() => { setAbierto(false); setError(''); }}>Cerrar</button>
+              <button className="fc-boton primario" disabled={!total || quedan < 0 || enviando} onClick={enviar}>{enviando ? 'Enviando…' : reemplaza ? 'Guardar cambio' : 'Enviar pedido'}</button>
+              <button className="fc-boton" disabled={enviando} onClick={() => { setAbierto(false); setReemplaza(null); setCant({}); setError(''); }}>Cerrar</button>
             </div>
           </div>
         )}
@@ -327,9 +482,11 @@ const PortalPuntos = ({ token }) => {
         {pedidos.length > 0 && (
           <div className="pp-pedidos">
             <div className="ui-section-label mb-1">Tus pedidos</div>
-            {pedidos.map(p => {
+            {pedidos.filter(p => !p.reemplazadoPor).map(p => {
               const e = ESTADO_PEDIDO_PORTAL[p.estado] || ESTADO_PEDIDO_PORTAL.agendado;
-              const fechas = (p.piezas || []).map(x => x.fecha).filter(Boolean).sort();
+              const piezas = p.piezas || [];
+              const fechas = piezas.map(x => x.fecha).filter(Boolean).sort();
+              const listas = piezas.filter(x => { const t = tareaDe.get(x.cardId); return t && (t.progress >= 100 || ['delivered', 'archived'].includes(t.statusId)); }).length;
               return (
                 <div key={p.id} className="pp-pedido">
                   <div className="pp-pedido-cab">
@@ -339,11 +496,55 @@ const PortalPuntos = ({ token }) => {
                   <div className="pp-pedido-estado">
                     <span style={{ color: e.color }}>{e.texto}</span>
                     {p.estado === 'agendado' && fechas.length > 0 && <span>{fechas.length === 1 ? ` · ${fmtDate(fechas[0])}` : ` · del ${fmtDate(fechas[0])} al ${fmtDate(fechas[fechas.length - 1])}`}</span>}
+                    {p.estado === 'agendado' && piezas.length > 0 && <span> · {listas} de {piezas.length} {piezas.length === 1 ? 'lista' : 'listas'}</span>}
                     {p.estado !== 'agendado' && p.fecha && <span> · {fmtDate(p.fecha)}</span>}
                     {(p.estado === 'devuelto' || p.estado === 'cancelado') && p.devueltos > 0 && <span> · {volvio(p.devueltos)} {ptsTxt(p.devueltos)}</span>}
                   </div>
                   {p.nota && <div className="pp-pedido-nota">Tu nota: {p.nota}</div>}
                   {p.notaEquipo && <div className="pp-pedido-nota">El equipo: {p.notaEquipo}</div>}
+
+                  {/* Cómo va cada pieza: su fase y su avance, los mismos de «Tus trabajos». */}
+                  {p.estado === 'agendado' && piezas.length > 0 && (
+                    <div className="pp-piezas">
+                      {piezas.filter(x => x.estado !== 'cambiada' && x.estado !== 'devuelta').map(x => {
+                        const t = tareaDe.get(x.cardId);
+                        return (
+                          <div key={x.cardId || x.nombre} className="pp-pieza">
+                            <div className="pp-pieza-cab">
+                              <span className="pp-pieza-nombre">{x.nombre}</span>
+                              <span className="tnum pp-pieza-fecha">{x.fecha ? fmtDate(x.fecha) : ''}</span>
+                            </div>
+                            {t ? (
+                              <>
+                                <div className="pp-pieza-fase"><span>{phaseText(t)}</span><span className="tnum">{t.progress}%</span></div>
+                                <PhaseLine phases={t.phases} phaseIndex={t.phaseIndex} />
+                              </>
+                            ) : (
+                              <div className="pp-pieza-fase"><span>{ESTADO_PIEZA[x.estado] || ''}</span></div>
+                            )}
+                            {x.cambiable && cambiando !== x.cardId && (
+                              <button className="pp-link" onClick={() => { setCambiando(x.cardId); setSwapOp(nuevoOpId()); setError(''); }}>Cambiar por otro ítem</button>
+                            )}
+                            {cambiando === x.cardId && (
+                              <div className="pp-cambio">
+                                <p className="text-[12px]" style={{ color: 'var(--text-muted)' }}>Todavía no empezó, así que podés cambiarla. ¿Por cuál?</p>
+                                {items.filter(it => it.id !== x.serviceId).map(it => {
+                                  const dif = it.puntos - (x.puntos || 0);
+                                  return (
+                                    <button key={it.id} className="pp-cambio-op" disabled={enviando || dif > info.disponible} onClick={() => cambiarPieza(x, it)}>
+                                      <span>{it.nombre}</span><small>{ptsTxt(it.puntos)} · {dif > info.disponible ? `te faltan ${ptsTxt(dif - info.disponible)}` : diferencia(dif)}</small>
+                                    </button>
+                                  );
+                                })}
+                                <button className="pp-link" disabled={enviando} onClick={() => setCambiando(null)}>No cambiar</button>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
                   {p.estado === 'enviado' && (confirmar === p.id ? (
                     <div className="pp-pedido-acciones">
                       <span>¿Cancelar este pedido? Los puntos vuelven a tu saldo.</span>
@@ -351,7 +552,10 @@ const PortalPuntos = ({ token }) => {
                       <button className="fc-boton" disabled={!!cancelando} onClick={() => setConfirmar('')}>No</button>
                     </div>
                   ) : (
-                    <div className="pp-pedido-acciones"><button className="pp-link" onClick={() => setConfirmar(p.id)}>Cancelar pedido</button></div>
+                    <div className="pp-pedido-acciones">
+                      <button className="pp-link" onClick={() => cambiarPedido(p)}>Cambiar pedido</button>
+                      <button className="pp-link" onClick={() => setConfirmar(p.id)}>Cancelar pedido</button>
+                    </div>
                   ))}
                 </div>
               );
@@ -378,6 +582,25 @@ const PortalPuntos = ({ token }) => {
 
 const ClientPortal = ({ token }) => {
   const [portal, setPortal] = React.useState(null);
+  // Dispositivo confirmado (ADR-0006): mirar no lo necesita; actuar sí.
+  const [sesion, setSesion] = React.useState(() => leerSesion(token));
+  const [pidiendoAcceso, setPidiendoAcceso] = React.useState(false);
+  const sesionCaida = React.useCallback(() => { guardarSesion(token, ''); setSesion(''); }, [token]);
+  const salir = async () => {
+    try { await llamarPortal('loopaPortalSalir', { token, sesion }); } catch { /* igual se olvida acá */ }
+    sesionCaida();
+  };
+  const enviarComentario = async (c) => {
+    try {
+      await llamarPortal('loopaPortalComment', {
+        token, sesion, opId: c.id, projectId: c.projectId, text: c.text,
+        ...(c.attachmentUrl ? { attachmentUrl: c.attachmentUrl, attachmentName: c.attachmentName } : {}),
+      });
+    } catch (e) {
+      if (codigoDeError(e) === 'device_not_verified') { sesionCaida(); setPidiendoAcceso(true); }
+      throw e;
+    }
+  };
   const [loading, setLoading] = React.useState(true);
   const [unavailable, setUnavailable] = React.useState(false);
   const [openTask, setOpenTask] = React.useState(null);
@@ -549,7 +772,7 @@ const ClientPortal = ({ token }) => {
 
         {/* Sus puntos: cuánto le queda y en qué los usa. Después de la próxima
             entrega (la pregunta de siempre) y antes de la lista de trabajos. */}
-        <div className="max-w-5xl"><PortalPuntos token={token} /></div>
+        <div className="max-w-5xl"><PortalPuntos token={token} tasks={tasks} sesion={sesion} pedirAcceso={() => setPidiendoAcceso(true)} sesionCaida={sesionCaida} /></div>
 
         {/* Los trabajos, en el orden en que llegan. Una lista se lee de un
             vistazo en el teléfono; una grilla de un mes no. */}
@@ -647,11 +870,24 @@ const ClientPortal = ({ token }) => {
 
               <div className="grid grid-cols-2 gap-3 my-5"><div className="surf p-3"><div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>Inicio</div><div className="font-semibold tnum">{fmtDate(openTask.startDate)}</div></div><div className="surf p-3"><div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>Fecha de entrega</div><div className="font-semibold tnum">{fmtDate(openTask.deadline)}</div></div></div>
               {openTask.deliverables?.length > 0 && <section className="mb-6"><h3 className="ui-section-label mb-3">Recursos compartidos</h3><div className="grid grid-cols-2 sm:grid-cols-3 gap-2">{openTask.deliverables.map((item, index) => enlaceSeguro(item.url) ? (item.kind === 'photos' ? <button key={index} type="button" onClick={() => setLightbox(item.url)} className="surf overflow-hidden group text-left" aria-label={'Ver ' + item.name}><img src={item.url} alt={item.name} referrerPolicy="no-referrer" className="w-full h-24 object-cover transition-transform group-hover:scale-105" /><div className="px-2.5 py-2 text-[10px] truncate">{item.name}</div></button> : <a key={index} href={item.url} target="_blank" rel="noopener noreferrer" className="surf overflow-hidden group"><div className="h-20 flex items-center justify-center"><Icon name={item.kind === 'link' ? 'link' : item.kind === 'video' ? 'film' : 'paperclip'} size={18} /></div><div className="px-2.5 py-2 text-[10px] truncate">{item.name}</div></a>) : <div key={index} className="surf px-3 py-3 text-[10px] truncate" style={{ color: 'var(--text-muted)' }}>{item.name}</div>)}</div></section>}
-              <SharedClientComments portalToken={token} projectId={openTask.id} authorType="client" authorName={portal.clientName} clientInitials={portal.clientInitials || ''} clientColor={portal.clientColor || ''} studioAvatar={portal.studioAvatar || ''} />
+              <SharedClientComments portalToken={token} projectId={openTask.id} authorType="client" authorName={portal.clientName} clientInitials={portal.clientInitials || ''} clientColor={portal.clientColor || ''} studioAvatar={portal.studioAvatar || ''}
+                enviarComentario={enviarComentario} puedeComentar={!!sesion} avisoComentar={() => setPidiendoAcceso(true)} />
             </div>
           </div>
         </div>
       )}
+
+      {pidiendoAcceso && (
+        <VerificarDispositivo token={token} onCerrar={() => setPidiendoAcceso(false)}
+          onListo={s => { setSesion(s); setPidiendoAcceso(false); }} />
+      )}
+
+      {/* El dispositivo confirmado se puede soltar, por ejemplo en una compu prestada. */}
+      <div className="max-w-5xl mx-auto px-5 pb-8 text-[11px]" style={{ color: 'var(--text-dim)' }}>
+        {sesion
+          ? <span>Este dispositivo está confirmado. <button className="pp-link" onClick={salir}>Cerrar sesión aquí</button></span>
+          : <span>Estás mirando con el enlace. <button className="pp-link" onClick={() => setPidiendoAcceso(true)}>Confirmar que soy yo</button> para pedir, cambiar o comentar.</span>}
+      </div>
 
       {/* Visor. z-index por encima del detalle, que ya está en 50: si no, la
           imagen se abre debajo de la tarjeta que la abrió. */}

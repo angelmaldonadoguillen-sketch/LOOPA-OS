@@ -94,8 +94,12 @@ const LoopaPortalCliente = (() => {
     const quien = String(nombre || '').trim().replace(/\s+/g, ' ');
     const pts = Number(puntos) > 0 ? ` Ya tenés ${Number(puntos).toLocaleString('es-HN')} puntos para usar.` : '';
     return `Hola${quien ? ` ${quien}` : ''}, este es tu portal de Axioma Latam:\n${url}\n\n`
-      + `Ahí ves tus puntos, pedís tus piezas y seguís el avance de cada trabajo.${pts} `
-      + 'Entrás directo con el enlace, sin usuario ni contraseña.';
+      + `Ahí ves tus puntos, pedís tus piezas y seguís el avance de cada trabajo.${pts}\n\n`
+      // ADR-0006: el enlace alcanza para mirar; para pedir o comentar se
+      // confirma el dispositivo una vez con un código.
+      + 'Para mirar, entrás directo con el enlace. La primera vez que quieras pedir, cambiar algo o comentar, '
+      + 'te pedimos un código de 6 números que te llega al correo (o te lo pasamos por aquí). '
+      + 'Después ese teléfono o compu queda listo por 90 días. No compartas el enlace ni el código.';
   };
   const mensajeError = (e) => (e && (e.code === 'permission-denied' || /permission/i.test(String(e.message || '')))
     ? 'Tu rango no puede publicar portales. Lo publica el Dueño o alguien con el permiso «Portal del cliente».'
@@ -110,6 +114,47 @@ const LoopaPortalCliente = (() => {
 //   puntos      se menciona en el mensaje («Ya tenés 240 puntos para usar»)
 //   onPublicar / onDesactivar: la ficha del cliente usa los de Producción,
 //               que además arman las tareas del portal.
+// Acceso del cliente (ADR-0006): un código para pasarle por WhatsApp cuando
+// no le llega el correo, y cerrar todas sus sesiones (perdió el teléfono, dejó
+// de trabajar con alguien de su equipo). Regenerar el enlace también las cierra.
+function AccesoPortal({ clienteId, telefono = '' }) {
+  const [codigo, setCodigo] = useState(null);
+  const [trabajando, setTrabajando] = useState('');
+  const [aviso, setAviso] = useState('');
+  const [confirmar, setConfirmar] = useState(false);
+  const llamar = (accion) => window.functions.httpsCallable('loopaPortalAccesoEquipo')({ clientId: clienteId, accion }).then(r => (r && r.data) || {});
+  const darCodigo = async () => {
+    setTrabajando('codigo'); setAviso('');
+    try { const r = await llamar('codigo'); setCodigo(r); }
+    catch (e) { setAviso((e && e.message) || 'No se pudo crear el código.'); }
+    finally { setTrabajando(''); }
+  };
+  const cerrar = async () => {
+    setTrabajando('cerrar'); setAviso('');
+    try { await llamar('cerrar'); setAviso('Listo: todos los dispositivos del cliente tienen que volver a confirmar con un código.'); setConfirmar(false); }
+    catch (e) { setAviso((e && e.message) || 'No se pudieron cerrar las sesiones.'); }
+    finally { setTrabajando(''); }
+  };
+  const textoCodigo = codigo ? `Tu código para el portal de Axioma Latam es ${codigo.codigo}. Vence en ${codigo.minutos} minutos.` : '';
+  return (
+    <div className="pc-acceso">
+      <div className="pc-acciones">
+        <button className="pc-btn" disabled={!!trabajando} onClick={darCodigo}><Icon name="check" size={13} /> {trabajando === 'codigo' ? 'Creando…' : 'Dar código de acceso'}</button>
+        {confirmar
+          ? <><button className="pc-btn" disabled={!!trabajando} onClick={cerrar}>{trabajando === 'cerrar' ? 'Cerrando…' : 'Sí, cerrar todas'}</button><button className="pc-btn" onClick={() => setConfirmar(false)}>No</button></>
+          : <button className="pc-btn" disabled={!!trabajando} onClick={() => setConfirmar(true)}>Cerrar sesiones del portal</button>}
+      </div>
+      {codigo && (
+        <div className="pc-texto">
+          Código: <b className="mono">{codigo.codigo}</b> · vale {codigo.minutos} minutos.{' '}
+          <a href={LoopaPortalCliente.whatsapp(telefono, textoCodigo)} target="_blank" rel="noopener noreferrer">Mandarlo por WhatsApp</a>
+        </div>
+      )}
+      {aviso && <div className="pc-texto" role="status">{aviso}</div>}
+    </div>
+  );
+}
+
 function CompartirPortal({ clienteId, nombre = '', telefono = '', email = '', puntos = 0, auto = false, compacto = false, onPublicar = null, onDesactivar = null }) {
   const [estado, setEstado] = useState(undefined); // undefined: leyendo · null: sin ficha todavía
   const [trabajando, setTrabajando] = useState('');
@@ -164,7 +209,7 @@ function CompartirPortal({ clienteId, nombre = '', telefono = '', email = '', pu
   if (listo) {
     cuerpo = (
       <>
-        {!compacto && <p className="pc-texto">Mandale este enlace: ahí ve sus puntos, pide sus piezas y sigue el avance. No necesita usuario ni contraseña.</p>}
+        {!compacto && <p className="pc-texto">Mandale este enlace: con él ve sus puntos y el avance. Para pedir, cambiar o comentar confirma su dispositivo con un código de 6 números (al correo de la ficha, o el que le das acá).</p>}
         <div className="pc-enlace mono" title={url}>{url}</div>
         <div className="pc-acciones">
           <a className="pc-btn principal" href={LoopaPortalCliente.whatsapp(telefono, texto)} target="_blank" rel="noopener noreferrer" data-test="portal-whatsapp">
@@ -182,6 +227,7 @@ function CompartirPortal({ clienteId, nombre = '', telefono = '', email = '', pu
             <Icon name="open" size={13} /> Ver como el cliente
           </a>
         </div>
+        <AccesoPortal clienteId={clienteId} telefono={telefono} />
         {onDesactivar && (
           <button className="pc-quitar" disabled={!!trabajando} onClick={desactivar}>
             {trabajando === 'desactivar' ? 'Desactivando…' : 'Desactivar el portal'}
