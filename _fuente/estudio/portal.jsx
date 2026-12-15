@@ -326,7 +326,7 @@ const PortalEspera = ({ espera, items = [] }) => {
     <section className="mb-10 pp" data-test="portal-espera">
       <div className="flex items-baseline justify-between gap-3 mb-4">
         <h2 className="font-display text-lg font-bold">Tus puntos</h2>
-        <span className="pp-espera-estado"><i aria-hidden="true" />Esperando tu pago</span>
+        <span className="pp-espera-estado"><i aria-hidden="true" />Plan reservado</span>
       </div>
       <div className="surf-panel p-5 sm:p-7">
         <div className="pp-espera-saldo">
@@ -334,8 +334,8 @@ const PortalEspera = ({ espera, items = [] }) => {
           <div className="text-[13px] mt-1" style={{ color: 'var(--text-muted)' }}>puntos del plan {plan.nombre}, todavía sin activar</div>
         </div>
         <p className="pp-espera-texto">
-          Recibimos tu compra del plan {plan.nombre} (L {Number(plan.precio || 0).toLocaleString('es-HN')}). Te escribimos por WhatsApp para confirmar el pago.
-          Cuando lo confirmemos, tus puntos se activan acá y podés repartirlos en tus piezas.
+          Reservaste el plan {plan.nombre} (L {Number(plan.precio || 0).toLocaleString('es-HN')}). Te vamos a escribir por WhatsApp para conocer tu marca,
+          entender qué necesitás y ver juntos cómo te ayudamos. Cuando cerremos los detalles, tus puntos se activan acá y podés repartirlos en tus piezas.
         </p>
         {piezas.length > 0 && (
           <p className="pp-espera-texto" style={{ color: 'var(--text-muted)' }}>

@@ -2864,8 +2864,8 @@ function CompraWebDialog({ compra, onClose, onRegistrar, onEstado }) {
       if (f && f.portalPublished === true && /^[0-9a-f]{48}$/.test(f.portalToken || '')) setPortal(LoopaPortalCliente.enlace(f.portalToken));
     }, () => {});
   }, [c.clientId]);
-  const saludo = encodeURIComponent(`Hola ${(c.nombre || '').split(' ')[0]}, te escribimos de Axioma Latam por tu compra del plan ${c.plan.nombre}.`
-    + (portal ? `\n\nEste es tu portal, ahí ves tu plan esperando el pago y después tus puntos y tus piezas:\n${portal}` : ''));
+  const saludo = encodeURIComponent(`Hola ${(c.nombre || '').split(' ')[0]}, te escribimos de Axioma Latam: vimos que reservaste el plan ${c.plan.nombre}. Nos encantaría conocer tu marca y entender qué necesitás para ver cómo te ayudamos. ¿Cuándo te queda bien platicar?`
+    + (portal ? `\n\nEste es tu portal: ahí está tu plan reservado y, cuando cerremos los detalles, tus puntos y tus piezas:\n${portal}` : ''));
   const marcar = (estado) => { setOcupado(true); Promise.resolve(onEstado(c, estado)).finally(() => setOcupado(false)); };
   const fecha = c.creada ? new Date(c.creada).toLocaleString('es-HN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '';
   return (
@@ -2887,7 +2887,7 @@ function CompraWebDialog({ compra, onClose, onRegistrar, onEstado }) {
           {c.email && <><span style={{ color: 'var(--muted)' }}>Correo</span><span>{c.email}</span></>}
           {fecha && <><span style={{ color: 'var(--muted)' }}>Llegó</span><span>{fecha}{c.veces > 1 ? ` · la mandó ${c.veces} veces` : ''}</span></>}
         </div>
-        <div style={{ color: 'var(--muted)', fontSize: 'var(--fs-s)' }}>Su ficha ya está en Clientes y su portal ya existe: el cliente entra y ve la compra «esperando tu pago». «Registrar la venta» abre una venta con el cliente y el plan cargados: guardala cuando cobres y sus puntos se activan en el portal.</div>
+        <div style={{ color: 'var(--muted)', fontSize: 'var(--fs-s)' }}>Su ficha ya está en Clientes y su portal ya existe: el cliente entra y ve su plan «reservado». Escribile para platicar sus necesidades; cuando cierren, «Registrar la venta» abre la venta con el cliente y el plan cargados y al guardarla sus puntos se activan en el portal.</div>
       </div>
     </Modal>
   );
