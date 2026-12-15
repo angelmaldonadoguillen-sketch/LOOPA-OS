@@ -933,13 +933,24 @@ const portalPoints = asCall(async (store, auth, data, { now = () => new Date().t
     devueltos: isPlain(p.cerrado) ? p.cerrado.puntos || 0 : 0,
     ...(p.reemplazadoPor ? { reemplazadoPor: p.reemplazadoPor } : {}),
   }));
-  const movimientos = (await store.queryEquals(PTS.movs, 'clientId', clientId)).sort(masNuevo).slice(0, 30)
+  const movsTodos = (await store.queryEquals(PTS.movs, 'clientId', clientId)).sort(masNuevo);
+  const movimientos = movsTodos.slice(0, 30)
     .map(m => ({ id: m.id, tipo: m.tipo, puntos: m.puntos, saldo: m.saldo, fecha: m.fecha, detalle: detallePortal(m) }));
+  // Compra desde la web sin pagar (2026-12-15): el portal la muestra en
+  // espera hasta que entra la compra de puntos (el equipo registra la venta).
+  const web = (await store.queryEquals(WEB.compras, 'clientId', clientId))
+    .filter(c => c.estado !== 'descartada' && !movsTodos.some(m => m.tipo === 'compra' && String(m.at || '') >= String(c.creada || '')))
+    .sort((a, b) => String(b.creada || '').localeCompare(String(a.creada || '')))[0];
+  const espera = web ? {
+    plan: { nombre: texto(web.plan && web.plan.nombre), puntos: Number(web.plan && web.plan.puntos) || 0, precio: Number(web.plan && web.plan.precio) || 0 },
+    piezas: (web.piezas || []).map(p => ({ nombre: texto(p.nombre), cantidad: Number(p.cantidad) || 1 })),
+    fecha: String(web.creada || '').slice(0, 10),
+  } : null;
   const sesion = await sesionDe(store, portal, data.token, data.sesion, nowIso);
   const ficha = await store.get('frame_clients', clientId);
   const acceso = await configAcceso(store);
   return {
-    disponible: r.disponible, porVencer: r.porVencer, items, pedidos, movimientos,
+    disponible: r.disponible, porVencer: r.porVencer, items, pedidos, movimientos, ...(espera ? { espera } : {}),
     dispositivo: { verificado: !!sesion, correo: acceso.correo && correoDe(ficha) ? correoOculto(correoDe(ficha)) : '' },
   };
 });
@@ -1580,7 +1591,12 @@ const webCompra = asCall(async (store, auth, data, { now = () => new Date().toIS
 
   return store.transaction(async tx => {
     const previa = await tx.get(WEB.compras, data.opId);
-    if (previa) return { status: 'ok', compraId: previa.id };
+    if (previa) {
+      // Reintento del mismo navegador (misma operación): devuelve su portal.
+      const f = previa.clientId === data.opId ? await tx.get('frame_clients', previa.clientId) : null;
+      const portal = f && f.portalPublished === true && TOKEN_PORTAL.test(f.portalToken || '') ? f.portalToken : '';
+      return { status: 'ok', compraId: previa.id, ...(portal ? { portal } : {}) };
+    }
     // Firestore exige todas las lecturas antes de la primera escritura.
     const limPrev = await tx.get(WEB.limites, dia);
     const abierta = abiertas[0] ? await tx.get(WEB.compras, abiertas[0].id) : null;
@@ -1598,18 +1614,29 @@ const webCompra = asCall(async (store, auth, data, { now = () => new Date().toIS
     if (reabre) {
       tx.update(WEB.compras, abierta.id, { ...compra, veces: (abierta.veces || 1) + 1 });
       if (fichaPrev) tx.update('frame_clients', abierta.clientId, { commercial: { ...(fichaPrev.commercial || {}), notas: resumen } });
-      return { status: 'ok', compraId: abierta.id };
+      // Otro navegador con el mismo WhatsApp: no se le da el enlace del
+      // portal (sólo el número no prueba que sea el cliente). Se lo manda el equipo.
+      return { status: 'ok', compraId: abierta.id, repetida: true };
     }
+    // El portal nace con la ficha (Ángel, 2026-12-15): el cliente entra ya y
+    // ve su compra en espera; los puntos aparecen cuando el equipo registra
+    // la venta del plan. Mismo documento que publica el equipo (compartir.jsx).
+    const token = crypto.randomBytes(24).toString('hex');
+    tx.create('frame_client_portals', token, {
+      workspaceId: cfg.defaultWorkspaceId, clientId: data.opId, clientName: (empresa || nombre).slice(0, 200),
+      clientInitials: initialsOf(empresa || nombre).slice(0, 4) || 'CL', clientColor: 'var(--resource-neutral)',
+      studioName: 'Axioma Latam', studioAvatar: '', published: true, updatedAt: at, taskIds: [], tasks: [],
+    });
     tx.create('frame_clients', data.opId, {
       id: data.opId, name: empresa || nombre, workspaceId: cfg.defaultWorkspaceId,
       industry: 'Sin categoría', color: 'var(--resource-neutral)', initials: initialsOf(empresa || nombre),
       contact: { name: nombre, email: email || '—', phone: telefono },
-      tags: [], notes: resumen, portalToken: '', portalPublished: false, equipo,
+      tags: [], notes: resumen, portalToken: token, portalPublished: true, equipo,
       commercial: { nombreLoopa: nombre, empresa, telefono, email, canal: 'Web', notas: resumen, creadoEnLoopa: dia },
       createdBy: 'web', createdAt: at,
     });
     tx.create(WEB.compras, data.opId, { id: data.opId, clientId: data.opId, ...compra, estado: 'nueva', veces: 1, creada: at });
-    return { status: 'ok', compraId: data.opId };
+    return { status: 'ok', compraId: data.opId, portal: token };
   });
 });
 
@@ -1622,7 +1649,15 @@ const webCompraEstado = asCall(async (store, auth, data, { now = () => new Date(
   return store.transaction(async tx => {
     const c = await tx.get(WEB.compras, data.compraId);
     if (!c) throw new ServerError('not-found', 'Esa compra no existe');
+    const ficha = data.estado === 'descartada' && c.clientId ? await tx.get('frame_clients', c.clientId) : null;
+    const saldo = ficha ? await tx.get(PTS.saldo, c.clientId) : null;
     tx.update(WEB.compras, data.compraId, { estado: data.estado, atendidaPor: uid, atendida: now() });
+    // Descartada: el portal que nació con la compra se apaga, salvo que el
+    // cliente ya tenga puntos (entonces es un cliente de verdad).
+    if (ficha && ficha.createdBy === 'web' && !saldo && TOKEN_PORTAL.test(ficha.portalToken || '')) {
+      tx.update('frame_clients', c.clientId, { portalPublished: false });
+      tx.update('frame_client_portals', ficha.portalToken, { published: false, updatedAt: now() });
+    }
     return { status: 'ok', estado: data.estado };
   });
 });

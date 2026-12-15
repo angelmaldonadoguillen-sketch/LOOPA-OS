@@ -29,7 +29,9 @@ const kindOf = (p) => p.then(() => 'ok', e => (e instanceof server.ServerError ?
 test('la compra web crea la ficha del cliente y la compra con el precio del catálogo', async () => {
   const store = tienda();
   const r = await server.webCompra(store, null, base(1, { piezas: [{ id: 'SRV-REEL', cantidad: 4 }, { id: 'SRV-PLAN', cantidad: 1 }, { id: 'nada', cantidad: 2 }] }), { now, ip: '1.2.3.4' });
-  assert.deepEqual(r, { status: 'ok', compraId: uuid(1) });
+  assert.equal(r.status, 'ok');
+  assert.equal(r.compraId, uuid(1));
+  assert.match(r.portal, /^[a-f0-9]{48}$/, 'devuelve el enlace de su portal');
   const compra = store.list('loopa_web_compras')[0];
   assert.equal(compra.estado, 'nueva');
   assert.deepEqual(compra.plan, { id: 'SRV-CRECE', nombre: 'Crecimiento', puntos: 140, precio: 11900, vigenciaDias: 60 });
@@ -44,8 +46,14 @@ test('la compra web crea la ficha del cliente y la compra con el precio del cat�
   assert.deepEqual(ficha.equipo, { 'u-com': true }, 'clientes por equipo: la ve el equipo comercial');
   assert.match(ficha.notes, /plan Crecimiento \(140 puntos, L 11,900\)/);
   assert.match(ficha.notes, /4 × Reel/);
-  // Repetir el mismo envío (doble clic, reintento) no duplica nada.
-  assert.deepEqual(await server.webCompra(store, null, base(1), { now, ip: '1.2.3.4' }), { status: 'ok', compraId: uuid(1) });
+  assert.equal(ficha.portalToken, r.portal);
+  assert.equal(ficha.portalPublished, true);
+  const portal = await store.get('frame_client_portals', r.portal);
+  assert.deepEqual({ clientId: portal.clientId, workspaceId: portal.workspaceId, published: portal.published, clientName: portal.clientName, tasks: portal.tasks },
+    { clientId: uuid(1), workspaceId: 'ws-equipo', published: true, clientName: 'Café Ana', tasks: [] });
+  // Repetir el mismo envío (doble clic, reintento) no duplica nada y devuelve el mismo portal.
+  assert.deepEqual(await server.webCompra(store, null, base(1), { now, ip: '1.2.3.4' }), { status: 'ok', compraId: uuid(1), portal: r.portal });
+  assert.equal(store.list('frame_client_portals').length, 1);
   assert.equal(store.list('loopa_web_compras').length, 1);
   assert.equal(store.list('frame_clients').length, 1);
 });
@@ -102,4 +110,31 @@ test('sólo el equipo comercial marca una compra web', async () => {
   const c = await store.get('loopa_web_compras', uuid(1));
   assert.equal(c.estado, 'descartada');
   assert.equal(c.atendidaPor, 'u-com');
+});
+
+test('el portal nace con la compra y la muestra en espera hasta que entra la compra de puntos', async () => {
+  const store = tienda();
+  store.seed('frame_workspaces', 'ws-equipo', { name: 'Producción', memberIds: ['u-com'] });
+  const r = await server.webCompra(store, null, base(1), { now, ip: '1.2.3.4' });
+  const info = await server.portalPoints(store, null, { token: r.portal }, { now });
+  assert.equal(info.disponible, 0);
+  assert.deepEqual(info.espera, { plan: { nombre: 'Crecimiento', puntos: 140, precio: 11900 }, piezas: [{ nombre: 'Reel', cantidad: 4 }], fecha: '2026-12-15' });
+  // Otro navegador con el mismo WhatsApp no recibe el enlace.
+  const otra = await server.webCompra(store, null, base(2), { now, ip: '5.5.5.5' });
+  assert.equal(otra.portal, undefined);
+  assert.equal(otra.repetida, true);
+  // El equipo registra la venta: entra la compra de puntos y la espera se va.
+  store.seed('loopa_point_moves', 'm-1', { id: 'm-1', clientId: uuid(1), tipo: 'compra', puntos: 140, saldo: 140, fecha: '2026-12-16', at: '2026-12-16T15:00:00.000Z' });
+  const luego = await server.portalPoints(store, null, { token: r.portal }, { now: () => '2026-12-16T16:00:00.000Z' });
+  assert.equal(luego.espera, undefined);
+});
+
+test('descartar la compra apaga el portal que nació con ella', async () => {
+  const store = tienda();
+  store.seed('frame_workspaces', 'ws-equipo', { name: 'Producción', memberIds: ['u-com'] });
+  const r = await server.webCompra(store, null, base(1), { now, ip: '1.2.3.4' });
+  await server.webCompraEstado(store, { uid: 'u-com' }, { compraId: uuid(1), estado: 'descartada' }, { now });
+  assert.equal((await store.get('frame_clients', uuid(1))).portalPublished, false);
+  assert.equal((await store.get('frame_client_portals', r.portal)).published, false);
+  assert.equal(await kindOf(server.portalPoints(store, null, { token: r.portal }, { now })), 'not-found:');
 });

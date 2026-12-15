@@ -318,6 +318,53 @@ const QueIncluye = ({ it }) => {
   );
 };
 
+const PortalEspera = ({ espera, items = [] }) => {
+  const [ver, setVer] = React.useState(false);
+  const plan = espera.plan || {};
+  const piezas = (espera.piezas || []).filter(p => p.nombre);
+  return (
+    <section className="mb-10 pp" data-test="portal-espera">
+      <div className="flex items-baseline justify-between gap-3 mb-4">
+        <h2 className="font-display text-lg font-bold">Tus puntos</h2>
+        <span className="pp-espera-estado"><i aria-hidden="true" />Esperando tu pago</span>
+      </div>
+      <div className="surf-panel p-5 sm:p-7">
+        <div className="pp-espera-saldo">
+          <div className="font-display text-4xl sm:text-5xl font-bold tnum">{Number(plan.puntos || 0).toLocaleString('es-HN')}</div>
+          <div className="text-[13px] mt-1" style={{ color: 'var(--text-muted)' }}>puntos del plan {plan.nombre}, todavía sin activar</div>
+        </div>
+        <p className="pp-espera-texto">
+          Recibimos tu compra del plan {plan.nombre} (L {Number(plan.precio || 0).toLocaleString('es-HN')}). Te escribimos por WhatsApp para confirmar el pago.
+          Cuando lo confirmemos, tus puntos se activan acá y podés repartirlos en tus piezas.
+        </p>
+        {piezas.length > 0 && (
+          <p className="pp-espera-texto" style={{ color: 'var(--text-muted)' }}>
+            Lo que tenés en mente: {piezas.map(p => `${p.cantidad} ${p.nombre.toLowerCase()}`).join(', ')}.
+          </p>
+        )}
+        {items.length > 0 && (
+          <div className="mt-4">
+            <button className="pp-link" aria-expanded={ver} onClick={() => setVer(v => !v)}>{ver ? 'Ocultar lo que vas a poder pedir' : 'Ver lo que vas a poder pedir'}</button>
+            {ver && (
+              <div className="pp-items mt-3">
+                {items.map(it => (
+                  <div key={it.id} className="pp-item">
+                    <div className="min-w-0">
+                      <div className="pp-item-nombre">{it.nombre}</div>
+                      <div className="pp-item-sub">{ptsTxt(it.puntos)}{it.detalle ? ` · ${it.detalle}` : ''}</div>
+                      <QueIncluye it={it} />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </section>
+  );
+};
+
 const PortalPuntos = ({ token, tasks = [], sesion = '', pedirAcceso, sesionCaida }) => {
   const [info, setInfo] = React.useState(null); // null: cargando; false: sin puntos
   const [abierto, setAbierto] = React.useState(false);
@@ -360,6 +407,9 @@ const PortalPuntos = ({ token, tasks = [], sesion = '', pedirAcceso, sesionCaida
   const items = info.items || [];
   const pedidos = info.pedidos || [];
   const movs = info.movimientos || [];
+  // Compra desde la web sin pagar (2026-12-15): el portal ya existe y muestra
+  // el plan en espera; los puntos aparecen cuando el equipo registra la venta.
+  if (info.espera && !(info.disponible > 0) && !movs.length) return <PortalEspera espera={info.espera} items={items} />;
   if (!(info.disponible > 0) && !pedidos.length && !movs.length) return null;
 
   const porId = new Map(items.map(it => [it.id, it]));

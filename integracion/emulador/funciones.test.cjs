@@ -110,7 +110,14 @@ test('compra web: la página de axiomalatam.com crea la ficha y la compra sin se
   // Que otro sitio NO pueda no se prueba acá: el emulador de Functions ignora
   // «cors» y deja pasar todo origen. Se comprueba contra la función publicada.
   const r = await (await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', origin: 'https://beta.axiomalatam.com' }, body: cuerpo })).json();
-  assert.deepEqual(r.result, { status: 'ok', compraId: opId });
+  assert.equal(r.result.status, 'ok');
+  assert.equal(r.result.compraId, opId);
+  assert.match(r.result.portal, /^[a-f0-9]{48}$/, 'nace con su portal');
+  const portal = (await adb.doc(`frame_client_portals/${r.result.portal}`).get()).data();
+  assert.equal(portal.published, true);
+  // El portal la muestra en espera (sin sesión: sólo con el enlace).
+  const pts = await (await fetch('http://127.0.0.1:5001/demo-loopa/us-central1/loopaPortalPoints', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ data: { token: r.result.portal } }) })).json();
+  assert.equal(pts.result.espera.plan.puntos, 140);
   const compra = (await adb.doc(`loopa_web_compras/${opId}`).get()).data();
   assert.equal(compra.estado, 'nueva');
   assert.equal(compra.plan.precio, 11900);

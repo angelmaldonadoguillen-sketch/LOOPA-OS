@@ -2855,7 +2855,17 @@ function CompraWebDialog({ compra, onClose, onRegistrar, onEstado }) {
   const [ocupado, setOcupado] = useState(false);
   const c = compra;
   const digitos = String(c.telefonoDigitos || '').length === 8 ? `504${c.telefonoDigitos}` : String(c.telefonoDigitos || '');
-  const saludo = encodeURIComponent(`Hola ${(c.nombre || '').split(' ')[0]}, te escribimos de Axioma Latam por tu compra del plan ${c.plan.nombre}.`);
+  // Su portal nació con la compra: el saludo lleva el enlace.
+  const [portal, setPortal] = useState('');
+  useEffect(() => {
+    if (!window.db || !c.clientId || typeof LoopaPortalCliente === 'undefined') return;
+    window.db.collection('frame_clients').doc(c.clientId).get().then(d => {
+      const f = d.exists ? d.data() : null;
+      if (f && f.portalPublished === true && /^[0-9a-f]{48}$/.test(f.portalToken || '')) setPortal(LoopaPortalCliente.enlace(f.portalToken));
+    }, () => {});
+  }, [c.clientId]);
+  const saludo = encodeURIComponent(`Hola ${(c.nombre || '').split(' ')[0]}, te escribimos de Axioma Latam por tu compra del plan ${c.plan.nombre}.`
+    + (portal ? `\n\nEste es tu portal, ahí ves tu plan esperando el pago y después tus puntos y tus piezas:\n${portal}` : ''));
   const marcar = (estado) => { setOcupado(true); Promise.resolve(onEstado(c, estado)).finally(() => setOcupado(false)); };
   const fecha = c.creada ? new Date(c.creada).toLocaleString('es-HN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '';
   return (
@@ -2877,7 +2887,7 @@ function CompraWebDialog({ compra, onClose, onRegistrar, onEstado }) {
           {c.email && <><span style={{ color: 'var(--muted)' }}>Correo</span><span>{c.email}</span></>}
           {fecha && <><span style={{ color: 'var(--muted)' }}>Llegó</span><span>{fecha}{c.veces > 1 ? ` · la mandó ${c.veces} veces` : ''}</span></>}
         </div>
-        <div style={{ color: 'var(--muted)', fontSize: 'var(--fs-s)' }}>Su ficha ya está en Clientes. «Registrar la venta» abre una venta con el cliente y el plan cargados: guardala cuando cobres y mandale el enlace de su portal.</div>
+        <div style={{ color: 'var(--muted)', fontSize: 'var(--fs-s)' }}>Su ficha ya está en Clientes y su portal ya existe: el cliente entra y ve la compra «esperando tu pago». «Registrar la venta» abre una venta con el cliente y el plan cargados: guardala cuando cobres y sus puntos se activan en el portal.</div>
       </div>
     </Modal>
   );

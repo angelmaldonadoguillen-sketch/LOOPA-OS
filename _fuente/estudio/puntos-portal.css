@@ -65,3 +65,13 @@
 .pp-cambio-op small { color: var(--text-muted); font-size: 11px; }
 .pp-cambio-op:disabled { opacity: .45; }
 .pc-acceso { margin-top: 10px; }
+
+/* Compra desde la web en espera de pago (2026-12-15). El número del plan se ve
+   apagado: todavía no se puede usar. El punto que respira dice que algo está
+   pendiente del lado del equipo, no del cliente. */
+.pp-espera-estado { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-muted); }
+.pp-espera-estado i { width: 8px; height: 8px; border-radius: 50%; background: var(--warn); animation: pp-respira 2.4s ease-in-out infinite; }
+@keyframes pp-respira { 0%, 100% { opacity: .35; transform: scale(.85); } 50% { opacity: 1; transform: scale(1); } }
+@media (prefers-reduced-motion: reduce) { .pp-espera-estado i { animation: none; } }
+.pp-espera-saldo .tnum { color: var(--text-muted); opacity: .55; }
+.pp-espera-texto { margin-top: 14px; font-size: 14px; line-height: 1.55; color: var(--text); max-width: 60ch; }
