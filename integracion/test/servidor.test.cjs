@@ -280,6 +280,7 @@ test('functions/index.js: codebase propio, sólo envoltorios, y firebase.json no
   const NOMBRES = ['loopaCreateSale', 'loopaUpdateSale', 'loopaAddPayment', 'loopaRemovePayment', 'loopaSaveClient', 'loopaSaveService', 'loopaOnEventCreated', 'loopaSweepEvents',
     'loopaPointsInfo', 'loopaPointsAdjust', 'loopaPointsOrder', 'loopaPointsRefund', 'loopaPointsCatalog',
     'loopaPointsSchedule', 'loopaPointsReturn', 'loopaPortalPoints', 'loopaPortalOrder', 'loopaPortalCancel',
+    'loopaPortalCodigo', 'loopaPortalVerificar', 'loopaPortalSalir', 'loopaPortalAccesoEquipo', 'loopaPortalSwap', 'loopaPortalComment',
     'loopaAgenteContent', 'loopaAgenteSimular'];
   NOMBRES.forEach(n => assert.match(idx, new RegExp(`exports\\.${n} =`)));
   assert.equal((idx.match(/exports\.\w+ =/g) || []).length, NOMBRES.length, 'ninguna función de más (las de FRAME viven en su repo)');
@@ -792,9 +793,9 @@ test('puntos (ADR-0005): el catálogo para pedir con puntos trae sólo ítems, c
   assert.equal(await kindOf(server.pointsCatalog(store, { uid: 'u-colab' }, { clientId: cliente }, { now })), 'permission-denied:');
   const { items } = await server.pointsCatalog(store, { uid: 'u-coord' }, { clientId: cliente }, { now });
   assert.deepEqual(items, [
-    { id: 'SRV-I-POST', nombre: 'Post', clase: 'item', puntos: 5, dias: 2, detalle: '' },
-    { id: 'SRV-I-VISITA', nombre: 'Visita', clase: 'item', puntos: 3, dias: 1, detalle: '' },
-  ], 'sin combos ni costos');
+    { id: 'SRV-I-POST', nombre: 'Post', clase: 'item', puntos: 5, dias: 2, detalle: '', que: '', incluye: [] },
+    { id: 'SRV-I-VISITA', nombre: 'Visita', clase: 'item', puntos: 3, dias: 1, detalle: '', que: '', incluye: [] },
+  ], 'sin combos ni costos; «Qué es» y «Qué incluye» vacíos si el ítem no los tiene (ADR-0006)');
 });
 
 // ── Pedidos del portal (ADR-0005, 2026-12-10) ─────────────────────
@@ -814,8 +815,18 @@ async function conPortal() {
   const item = (id, nombre, it) => server.saveService(store, U, { service: { id, clase: 'item', nombre, modelo: 'unitario', precio: 900, item: it } }, { now });
   await item('SRV-I-REEL', 'Reel', { tipo: 'video', dias: 3, puntos: 12, costo: 400, detalle: 'Vertical, 30 s', proceso: [{ id: 'g', texto: 'Grabar' }, { id: 'e', texto: 'Editar' }] });
   await item('SRV-I-POST', 'Post', { tipo: 'photo', dias: 2, puntos: 5, proceso: [{ id: 'd', texto: 'Diseño' }] });
-  const portal = (fn, data) => fn(store, null, { token: TOKEN, ...data }, { now });
-  return { store, cliente, wsId, portal };
+  // ADR-0006: mirar no pide nada; actuar pide el dispositivo confirmado con el código de 6 dígitos.
+  const sesion = await sesionPara(store, cliente, TOKEN);
+  const portal = (fn, data) => fn(store, null, { token: TOKEN, sesion, ...data }, { now });
+  return { store, cliente, wsId, portal, sesion };
+}
+// El equipo da el código (como por WhatsApp) y el dispositivo lo escribe: queda una sesión de 90 días.
+async function sesionPara(store, clientId, token) {
+  const eq = await server.portalAccesoEquipo(store, { uid: 'u-dueno' }, { clientId, accion: 'codigo' }, { now });
+  assert.match(eq.codigo, /^\d{6}$/);
+  const v = await server.portalVerificar(store, null, { token, codigo: eq.codigo }, { now });
+  assert.equal(v.status, 'ok');
+  return v.sesion;
 }
 
 test('pedidos del portal: el cliente aparta puntos, el equipo agenda con la agenda propuesta o la cambia', async () => {
@@ -824,7 +835,13 @@ test('pedidos del portal: el cliente aparta puntos, el equipo agenda con la agen
   // Lo que ve el cliente: su saldo y los ítems, sin precios ni costos ni la nota interna de un ajuste.
   const info = await portal(server.portalPoints, {});
   assert.equal(info.disponible, 60);
-  assert.deepEqual(info.items, [{ id: 'SRV-I-POST', nombre: 'Post', detalle: '', puntos: 5, dias: 2 }, { id: 'SRV-I-REEL', nombre: 'Reel', detalle: 'Vertical, 30 s', puntos: 12, dias: 3 }]);
+  assert.deepEqual(info.items, [{ id: 'SRV-I-POST', nombre: 'Post', detalle: '', que: '', incluye: [], puntos: 5, dias: 2 }, { id: 'SRV-I-REEL', nombre: 'Reel', detalle: 'Vertical, 30 s', que: '', incluye: [], puntos: 12, dias: 3 }]);
+  assert.equal(info.dispositivo.verificado, true);
+  // Sin el dispositivo confirmado (ADR-0006): el enlace alcanza para mirar, no para pedir.
+  const sinSesion = await server.portalPoints(store, null, { token: TOKEN }, { now });
+  assert.deepEqual([sinSesion.disponible, sinSesion.dispositivo.verificado], [60, false]);
+  assert.equal(await kindOf(server.portalOrder(store, null, { token: TOKEN, opId: 'op-s', lineas: [{ serviceId: 'SRV-I-POST' }] }, { now })), 'permission-denied:device_not_verified');
+  assert.equal(await kindOf(portal(server.portalOrder, { sesion: 'f'.repeat(64), opId: 'op-s', lineas: [{ serviceId: 'SRV-I-POST' }] })), 'permission-denied:device_not_verified', 'una sesión inventada no sirve');
   assert.deepEqual(info.movimientos.map(m => [m.tipo, m.puntos, m.detalle]), [['ajuste', 60, 'Ajuste del equipo']]);
   // Un enlace que no existe, no está publicado o no es un token no sirve.
   store.seed('frame_client_portals', 'b'.repeat(48), { clientId: cliente, published: false });
@@ -881,7 +898,7 @@ test('pedidos del portal: el cliente aparta puntos, el equipo agenda con la agen
 });
 
 test('pedidos del portal: el cliente cancela, el equipo devuelve con una nota; los puntos vuelven', async () => {
-  const { store, cliente, portal } = await conPortal();
+  const { store, cliente, portal, sesion } = await conPortal();
   await server.pointsAdjust(store, { uid: 'u-dueno' }, { clientId: cliente, puntos: 30, nota: 'Saldo inicial', opId: 'op-0', vigenciaDias: 30 }, { now });
   const p2 = await portal(server.portalOrder, { opId: 'op-2', lineas: [{ serviceId: 'SRV-I-POST', cantidad: 2 }] });
   const p3 = await portal(server.portalOrder, { opId: 'op-3', lineas: [{ serviceId: 'SRV-I-REEL' }] });
@@ -892,7 +909,9 @@ test('pedidos del portal: el cliente cancela, el equipo devuelve con una nota; l
     store.seed('frame_client_portals', 'd'.repeat(48), { clientId: otro, published: true });
     store.seed('frame_clients', otro, { ...(await store.get('frame_clients', otro)), portalToken: 'd'.repeat(48), portalPublished: true });
     assert.equal((await server.portalPoints(store, null, { token: 'd'.repeat(48) }, { now })).pedidos.length, 0, 'el enlace del otro cliente sirve, pero no ve estos pedidos');
-    assert.equal(await kindOf(server.portalCancel(store, null, { token: 'd'.repeat(48), pedidoId: p2.pedidoId }, { now })), 'not-found:');
+    const sesionOtro = await sesionPara(store, otro, 'd'.repeat(48));
+    assert.equal(await kindOf(server.portalCancel(store, null, { token: 'd'.repeat(48), sesion: sesionOtro, pedidoId: p2.pedidoId }, { now })), 'not-found:');
+    assert.equal(await kindOf(server.portalCancel(store, null, { token: 'd'.repeat(48), sesion, pedidoId: p2.pedidoId }, { now })), 'permission-denied:device_not_verified', 'la sesión va atada a su enlace');
   }
   const c = await portal(server.portalCancel, { pedidoId: p2.pedidoId });
   assert.deepEqual([c.status, c.puntos, c.saldo], ['ok', 10, 18]);
@@ -922,7 +941,7 @@ test('pedidos del portal: hasta 10 esperando por cliente; reintentar uno no cuen
 });
 
 test('pedidos del portal: el mismo opId con otro pedido no pasa; la nota no lleva HTML; hasta 20 pedidos por día', async () => {
-  const { store, cliente, portal } = await conPortal();
+  const { store, cliente, portal, sesion } = await conPortal();
   await server.pointsAdjust(store, { uid: 'u-dueno' }, { clientId: cliente, puntos: 500, nota: 'Saldo inicial', opId: 'op-0', vigenciaDias: 30 }, { now });
   const POST = [{ serviceId: 'SRV-I-POST' }];
   const nota = 'Mirá <img src="https://x.test/p.gif"> esto';
@@ -944,7 +963,7 @@ test('pedidos del portal: el mismo opId con otro pedido no pasa; la nota no llev
   assert.deepEqual((await store.get('loopa_points', cliente)).portal, { dia: '2026-11-10', pedidos: 20 });
   // Al otro día, sí.
   const manana = () => '2026-11-11T15:00:00.000Z';
-  assert.equal((await server.portalOrder(store, null, { token: TOKEN, opId: 'op-21', lineas: POST }, { now: manana })).status, 'ok');
+  assert.equal((await server.portalOrder(store, null, { token: TOKEN, sesion, opId: 'op-21', lineas: POST }, { now: manana })).status, 'ok');
 });
 
 test('puntos: anular la venta de un lote ya apartado se guarda aunque no haya movimiento; lo que vuelve espera a que se reconfirme', async () => {

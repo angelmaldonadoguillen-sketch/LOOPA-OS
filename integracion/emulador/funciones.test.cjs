@@ -333,11 +333,12 @@ test('Producción: alguien del tablero que NO es comercial usa Producción, pero
 });
 
 // ── Pedidos con puntos del portal (ADR-0005, 2026-12-10) ──────────
-// Con Firestore de verdad: el cliente sin sesión (sólo el enlace) aparta
-// puntos, el aviso llega a quien agenda, la bandeja se lee bajo las reglas,
+// Con Firestore de verdad: el cliente sin cuenta (sólo el enlace) mira; para
+// apartar puntos confirma su dispositivo con el código de 6 dígitos que le da
+// el equipo (ADR-0006, 2026-12-15). El aviso llega a quien agenda, la bandeja se lee bajo las reglas,
 // y el equipo agenda o devuelve. La lógica fina está probada en memoria
 // (integracion/test/servidor.test.cjs); acá, el cableado.
-test('pedidos del portal: sin sesión se envía y cancela; el equipo agenda o devuelve', { skip }, async (t) => {
+test('pedidos del portal: con el enlace se mira, con el código se envía y cancela; el equipo agenda o devuelve', { skip }, async (t) => {
   const { DUENO } = require('./siembra.cjs');
   await preparar();
   const dueno = await sesion(DUENO);
@@ -366,10 +367,23 @@ test('pedidos del portal: sin sesión se envía y cancela; el equipo agenda o de
   assert.deepEqual(info.items.filter(i => [REEL, POST].includes(i.id)).map(i => [i.nombre, i.puntos]), [['Post', 3], ['Reel', 10]]);
   await assert.rejects(cliente('loopaPortalPoints', { token: 'f'.repeat(48) }), /no está disponible/);
 
+  // Sin el dispositivo confirmado no pide (ADR-0006).
+  assert.equal(info.dispositivo.verificado, false);
+  await assert.rejects(cliente('loopaPortalOrder', { token: TOKEN, opId: uuid(), lineas: [{ serviceId: POST }] }), /código de acceso/);
+  // El equipo le da el código (por WhatsApp); el colaborador sin «Portal» ni puntos, no.
+  await assert.rejects(fn(otro)('loopaPortalAccesoEquipo', { clientId: CLIENTE, accion: 'codigo' }), /portal del cliente|miembro/);
+  const eq = await equipo('loopaPortalAccesoEquipo', { clientId: CLIENTE, accion: 'codigo' });
+  assert.match(eq.codigo, /^\d{6}$/);
+  await assert.rejects(cliente('loopaPortalVerificar', { token: TOKEN, codigo: eq.codigo === '000000' ? '111111' : '000000' }), /no es/);
+  const { sesion: dispositivo } = await cliente('loopaPortalVerificar', { token: TOKEN, codigo: eq.codigo });
+  assert.equal((await cliente('loopaPortalPoints', { token: TOKEN, sesion: dispositivo })).dispositivo.verificado, true);
+  assert.equal((await adb.collection('loopa_portal_sessions').get()).size, 1, 'sólo la huella de la sesión, en el servidor');
+  await assert.rejects(fb.fs.getDocs(fb.fs.collection(anon.db, 'loopa_portal_sessions')), /permission|insufficient/i, 'nadie las lee desde el navegador');
+
   // Envía tres pedidos: cada uno aparta sus puntos.
-  const p1 = await cliente('loopaPortalOrder', { token: TOKEN, opId: uuid(), lineas: [{ serviceId: REEL, cantidad: 2 }], nota: 'De la moto roja' });
-  const p2 = await cliente('loopaPortalOrder', { token: TOKEN, opId: uuid(), lineas: [{ serviceId: POST, cantidad: 2 }] });
-  const p3 = await cliente('loopaPortalOrder', { token: TOKEN, opId: uuid(), lineas: [{ serviceId: POST, cantidad: 1 }] });
+  const p1 = await cliente('loopaPortalOrder', { token: TOKEN, sesion: dispositivo, opId: uuid(), lineas: [{ serviceId: REEL, cantidad: 2 }], nota: 'De la moto roja' });
+  const p2 = await cliente('loopaPortalOrder', { token: TOKEN, sesion: dispositivo, opId: uuid(), lineas: [{ serviceId: POST, cantidad: 2 }] });
+  const p3 = await cliente('loopaPortalOrder', { token: TOKEN, sesion: dispositivo, opId: uuid(), lineas: [{ serviceId: POST, cantidad: 1 }] });
   assert.deepEqual([p1.puntos, p2.puntos, p3.puntos, p3.saldo], [20, 6, 3, 31]);
 
   // El aviso le llega al Dueño, no al colaborador.
@@ -383,7 +397,8 @@ test('pedidos del portal: sin sesión se envía y cancela; el equipo agenda o de
   await assert.rejects(pendientes(otro), /permission|insufficient/i);
 
   // Cancela uno; el equipo devuelve otro con nota y agenda el tercero.
-  assert.equal((await cliente('loopaPortalCancel', { token: TOKEN, pedidoId: p3.pedidoId })).puntos, 3);
+  await assert.rejects(cliente('loopaPortalCancel', { token: TOKEN, pedidoId: p3.pedidoId }), /código de acceso/, 'cancelar también pide el dispositivo');
+  assert.equal((await cliente('loopaPortalCancel', { token: TOKEN, sesion: dispositivo, pedidoId: p3.pedidoId })).puntos, 3);
   await assert.rejects(fn(otro)('loopaPointsReturn', { pedidoId: p2.pedidoId, nota: 'x' }), /no gasta puntos/);
   assert.equal((await equipo('loopaPointsReturn', { pedidoId: p2.pedidoId, nota: 'Los posts van en enero' })).puntos, 6);
   const ag = await equipo('loopaPointsSchedule', { pedidoId: p1.pedidoId });

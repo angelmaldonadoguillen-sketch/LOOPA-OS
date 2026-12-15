@@ -142,17 +142,22 @@ test('puntos: todo combo se pide con puntos; con dinero solo se venden paquetes 
   assert.deepEqual(F.faltantesPuntos({ id: 'SRV-C', clase: 'paquete', nombre: 'Consultoría', modelo: 'plan', ficha: { duracion: { cantidad: 1, unidad: 'meses' }, abierto: true, entregables: [] } }), ['puntos']);
 });
 
-test('puntos: el punto vale L 100 y los paquetes grandes regalan puntos', () => {
+test('puntos: el punto vale L 100 en paquete y L 115 suelto, y los paquetes grandes regalan puntos', () => {
   assert.equal(P.VALOR, 100);
+  assert.equal(P.SUELTO, 115, 'decisión de Ángel, 2026-12-12');
   assert.equal(P.enLempiras(134), 13400);
   assert.equal(P.enLempiras('x'), 0);
   // Los 3 paquetes: el punto sale más barato cuanto más grande el paquete.
   const inicio = P.relacion({ cantidad: 70, vigenciaDias: 60 }, 6900);
   const crecimiento = P.relacion({ cantidad: 140, vigenciaDias: 60 }, 11900);
   const pro = P.relacion({ cantidad: 240, vigenciaDias: 90 }, 18900);
-  assert.deepEqual(inicio, { porPunto: 98.57, regalo: 1, regaloPct: 1 });
-  assert.deepEqual(crecimiento, { porPunto: 85, regalo: 21, regaloPct: 18 });
-  assert.deepEqual(pro, { porPunto: 78.75, regalo: 51, regaloPct: 27 });
+  // Frente a los mismos puntos sueltos (L 115 c/u): cuánto menos sale cada punto.
+  assert.deepEqual(inicio, { porPunto: 98.57, regalo: 1, regaloPct: 1, sueltos: 8050, menosPorPunto: 16.43, menosPct: 14 });
+  assert.deepEqual(crecimiento, { porPunto: 85, regalo: 21, regaloPct: 18, sueltos: 16100, menosPorPunto: 30, menosPct: 26 });
+  assert.deepEqual(pro, { porPunto: 78.75, regalo: 51, regaloPct: 27, sueltos: 27600, menosPorPunto: 36.25, menosPct: 32 });
+  assert.ok(inicio.menosPorPunto < crecimiento.menosPorPunto && crecimiento.menosPorPunto < pro.menosPorPunto);
+  // Más caro que el punto suelto: no sale «menos».
+  assert.equal(P.relacion({ cantidad: 10 }, 1200).menosPorPunto, 0);
   assert.ok(inicio.porPunto > crecimiento.porPunto && crecimiento.porPunto > pro.porPunto);
   // Un paquete a precio de lista (o más caro) no regala nada.
   assert.equal(P.relacion({ cantidad: 50 }, 5000).regalo, 0);

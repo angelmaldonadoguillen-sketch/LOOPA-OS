@@ -319,9 +319,9 @@ test('functions/index.js carga con firebase-functions y responde errores como Ht
   });
   assert.equal(r.status, 0, r.stderr);
   const out = JSON.parse(r.stdout.trim().split('\n').pop());
-  assert.deepEqual(out.exports, ['loopaAddPayment', 'loopaCreateSale', 'loopaOnEventCreated', 'loopaPointsAdjust', 'loopaPointsCatalog', 'loopaPointsInfo', 'loopaPointsOrder',
-    'loopaPointsRefund', 'loopaPointsReturn', 'loopaPointsSchedule', 'loopaPortalCancel', 'loopaPortalOrder', 'loopaPortalPoints',
-    'loopaRemovePayment', 'loopaSaveClient', 'loopaSaveService', 'loopaSweepEvents', 'loopaUpdateSale']);
+  assert.deepEqual(out.exports, ['loopaAddPayment', 'loopaAgenteContent', 'loopaAgenteSimular', 'loopaCreateSale', 'loopaOnEventCreated', 'loopaPointsAdjust', 'loopaPointsCatalog', 'loopaPointsInfo', 'loopaPointsOrder',
+    'loopaPointsRefund', 'loopaPointsReturn', 'loopaPointsSchedule', 'loopaPortalAccesoEquipo', 'loopaPortalCancel', 'loopaPortalCodigo', 'loopaPortalComment', 'loopaPortalOrder', 'loopaPortalPoints',
+    'loopaPortalSalir', 'loopaPortalSwap', 'loopaPortalVerificar', 'loopaRemovePayment', 'loopaSaveClient', 'loopaSaveService', 'loopaSweepEvents', 'loopaUpdateSale']);
   assert.deepEqual(out.unauth, ['HttpsError', 'unauthenticated', 'Iniciá sesión para vender']);
   assert.deepEqual(out.denied, ['HttpsError', 'permission-denied']);
 });

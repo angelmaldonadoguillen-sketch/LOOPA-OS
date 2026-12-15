@@ -93,7 +93,9 @@ test('reglasParaFrame: las reglas publicadas siguen todas, salvo lo que cambia L
   // las de los rangos (2026-12-10: crear tableros de equipo, configurar el
   // tablero, la papelera y el alta/edición del propio perfil, ver «rangos:»);
   // y el cierre de hasProjectAccess, que ahora pide además ver al cliente
-  // (2026-12-14, «clientes por equipo»).
+  // (2026-12-14, «clientes por equipo»); y el comentario del cliente directo
+  // con el enlace, que ahora pasa por loopaPortalComment con el dispositivo
+  // confirmado (2026-12-15, ADR-0006): sólo el estudio crea comentarios acá.
   assert.deepEqual(faltan, [
     '(data.keys().hasAll([\'viewerIds\'])',
     '&& data.viewerIds is list',
@@ -105,11 +107,17 @@ test('reglasParaFrame: las reglas publicadas siguen todas, salvo lo que cambia L
     'allow create:       if memberOfIncoming();',
     'allow update:       if memberOfExisting() && memberOfIncoming();',
     'allow delete: if memberOfExisting();',
+    '(portal().published == true',
+    "&& request.resource.data.authorType == 'client'",
+    '&& request.resource.data.authorName == portal().clientName)',
+    "|| (isMember(portal().workspaceId) && request.resource.data.authorType == 'studio')",
+    ');',
     'allow read, delete: if memberOfExisting();',
     'allow create:       if memberOfIncoming();',
     'allow update:       if memberOfExisting() && memberOfIncoming();',
     "&& request.resource.data.get('platformAdmin', false) == false;",
     "== resource.data.get('platformAdmin', false);",
+    '&& (',
     ');',
   ]);
   // Y lo publicado el 2026-10-15 está.

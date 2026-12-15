@@ -55,12 +55,16 @@ test('portal: WhatsApp con o sin 504, y correo', () => {
   assert.ok(P.correo('—', 'x').startsWith('mailto:?subject='), 'un correo que no es correo queda vacío');
 });
 
-test('portal: el mensaje saluda por el nombre completo (muchos son negocios), menciona los puntos y explica que no hay contraseña', () => {
+test('portal: el mensaje saluda por el nombre completo (muchos son negocios), menciona los puntos y explica el código de acceso (ADR-0006)', () => {
   const P = cargarPortal(ventana('https://angelmaldonadoguillen-sketch.github.io/LOOPA-OS/'));
   const m = P.mensaje('  Panadería   Sol ', 'https://x/?portal=1', 240);
   assert.match(m, /^Hola Panadería Sol, este es tu portal de Axioma Latam:\nhttps:\/\/x\/\?portal=1\n/);
   assert.match(m, /Ya tenés 240 puntos para usar\./);
-  assert.match(m, /sin usuario ni contraseña/);
+  assert.match(m, /Para mirar, entrás directo con el enlace./, 'mirar no pide nada');
+  assert.match(m, /código de 6 números/, 'actuar pide el código de 6 dígitos');
+  assert.match(m, /queda listo por 90 días/);
+  assert.match(m, /No compartas el enlace ni el código./);
+  assert.doesNotMatch(m, /contraseña/, 'no hay contraseña que mencionar');
   const sin = P.mensaje('', 'u', 0);
   assert.match(sin, /^Hola, este es tu portal/);
   assert.doesNotMatch(sin, /puntos para usar/);
