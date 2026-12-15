@@ -1775,7 +1775,8 @@ const CommentsTab = ({ comments, commentsLoading, currentUserId, team = [], reso
           </div>
         )}
         {comments.map(c => {
-          const u = resolve(c.userId);
+          // El agente content manager no es miembro del tablero: firma con authorName.
+          const u = resolve(c.userId) || (c.authorType === 'agente' ? { id: c.userId, name: c.authorName || 'Agente', role: 'Agente', initials: 'AG', color: 'var(--accent)' } : null);
           const isOwn = c.userId === currentUserId;
           return (
             <div key={c.id} className="group flex gap-3">

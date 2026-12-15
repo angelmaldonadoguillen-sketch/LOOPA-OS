@@ -79,3 +79,27 @@ exports.loopaSweepEvents = onSchedule({ region: REGION, schedule: 'every 5 minut
   if (r.due) console.log(JSON.stringify({ loopa: 'sweep', due: r.due, sales: r.sales.length }));
   r.sales.filter(s => s.error).forEach(s => console.error(JSON.stringify({ loopa: 'sweep', saleId: s.saleId, error: s.error })));
 });
+
+// ── Agente content manager ────────────────────────────────────────
+// Revisa el trabajo del equipo y lo dice dentro del sistema (comentario en la
+// tarjeta, campanita y resumen del dueño). Lunes a viernes 8:30 a. m. y
+// 3:30 p. m. de Tegucigalpa. Mientras loopa_config/agente_content no tenga
+// activo: true, cada pasada termina sin escribir nada.
+const { revisar: revisarAgente } = require('./agente-content/agente');
+const { fuenteFirestore } = require('./agente-content/fuente-firestore');
+const pasadaAgente = async (opciones) => {
+  const r = await revisarAgente(fuenteFirestore(getFirestore()), opciones);
+  console.log(JSON.stringify({ agente: r.status, hoy: r.hoy, comentarios: r.comentarios, avisos: r.avisos, errores: r.errores && r.errores.length }));
+  return r;
+};
+
+exports.loopaAgenteContent = onSchedule({ region: REGION, schedule: '30 8,15 * * 1-5', timeZone: 'America/Tegucigalpa', timeoutSeconds: 540 }, async () => { await pasadaAgente({}); });
+
+// Para el dueño: una revisión en simulacro (no escribe nada). Sólo platformAdmin.
+exports.loopaAgenteSimular = onCall({ region: REGION, timeoutSeconds: 120 }, async (req) => {
+  if (!req.auth) throw new HttpsError('unauthenticated', 'Inicia sesión');
+  const u = await getFirestore().collection('frame_users').doc(req.auth.uid).get();
+  if (!u.exists || u.data().status !== 'active' || u.data().platformAdmin !== true) throw new HttpsError('permission-denied', 'Sólo el dueño');
+  const r = await pasadaAgente({ simular: true, forzar: true });
+  return { hoy: r.hoy, resumen: r.resumen, tarjetas: r.tarjetas, avisos: r.avisosPlaneados, inactivas: r.inactivas };
+});
