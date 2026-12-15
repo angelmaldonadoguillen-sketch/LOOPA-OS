@@ -421,7 +421,7 @@ const ClienteEntrar = () => {
           <button type="button" className="pp-link self-start" disabled={ocupado} onClick={olvide}>Olvidé mi contraseña</button>
         </form>
         <div className="pp-entrar-pie">
-          <p>¿Primera vez? Abrí el enlace de tu portal que te mandamos por WhatsApp y guardá tu acceso desde ahí.</p>
+          <p>¿Primera vez? Tu portal se crea con tu paquete: entrá con su enlace y guardá tu acceso desde ahí.</p>
           <p>¿Todavía no tenés puntos? <a className="pp-link" href={COMPRAR_URL}>Elegí un plan</a></p>
         </div>
       </main>
