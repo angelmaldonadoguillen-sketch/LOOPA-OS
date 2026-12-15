@@ -85,6 +85,9 @@ exports.loopaWebCompra = onCall({ region: REGION, timeoutSeconds: 30, cors: ORIG
   }
 });
 exports.loopaWebCompraEstado = callable('loopaWebCompraEstado', server.webCompraEstado);
+// Cuentas del cliente: guarda su acceso desde el portal y entra con correo o Google.
+exports.loopaClienteVincular = callable('loopaClienteVincular', server.clienteVincular);
+exports.loopaClienteEntrar = callable('loopaClienteEntrar', server.clienteEntrar);
 
 // El outbox: cada evento nuevo se procesa enseguida (y la cola de su venta).
 // Sin retry automático: si falla, el evento queda pendiente o con backoff y

@@ -415,7 +415,8 @@ test('pedidos del portal: con el enlace se mira, con el código se envía y canc
   await assert.rejects(cliente('loopaPortalVerificar', { token: TOKEN, codigo: eq.codigo === '000000' ? '111111' : '000000' }), /no es/);
   const { sesion: dispositivo } = await cliente('loopaPortalVerificar', { token: TOKEN, codigo: eq.codigo });
   assert.equal((await cliente('loopaPortalPoints', { token: TOKEN, sesion: dispositivo })).dispositivo.verificado, true);
-  assert.equal((await adb.collection('loopa_portal_sessions').get()).size, 1, 'sólo la huella de la sesión, en el servidor');
+  // (la compra web de otra prueba también deja una sesión: se cuentan las de este portal)
+  assert.equal((await adb.collection('loopa_portal_sessions').where('token', '==', TOKEN).get()).size, 1, 'sólo la huella de la sesión, en el servidor');
   await assert.rejects(fb.fs.getDocs(fb.fs.collection(anon.db, 'loopa_portal_sessions')), /permission|insufficient/i, 'nadie las lee desde el navegador');
 
   // Envía tres pedidos: cada uno aparta sus puntos.

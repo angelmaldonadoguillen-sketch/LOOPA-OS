@@ -164,7 +164,7 @@ const KIND = {
   service_not_for_points: 'failed-precondition', points_in_production: 'failed-precondition',
   order_closed: 'failed-precondition', orders_limit: 'failed-precondition', order_conflict: 'failed-precondition',
   // Portal (ADR-0006): dispositivo sin verificar, código vencido o mal escrito, cambio no permitido.
-  device_not_verified: 'permission-denied', code_invalid: 'failed-precondition', code_limit: 'failed-precondition',
+  device_not_verified: 'permission-denied', code_invalid: 'failed-precondition', code_limit: 'failed-precondition', sin_cuenta: 'failed-precondition',
   swap_invalid: 'failed-precondition', no_email: 'failed-precondition', comment_invalid: 'invalid-argument',
   // Transitorios: la app puede reintentar (crear es idempotente por UUID).
   unavailable: 'unavailable', 'deadline-exceeded': 'unavailable', 'resource-exhausted': 'unavailable',
@@ -948,10 +948,13 @@ const portalPoints = asCall(async (store, auth, data, { now = () => new Date().t
   } : null;
   const sesion = await sesionDe(store, portal, data.token, data.sesion, nowIso);
   const ficha = await store.get('frame_clients', clientId);
+  const cuentas = await cuentasVigentes(store, clientId, ficha);
   const acceso = await configAcceso(store);
   return {
     disponible: r.disponible, porVencer: r.porVencer, items, pedidos, movimientos, ...(espera ? { espera } : {}),
     dispositivo: { verificado: !!sesion, correo: acceso.correo && correoDe(ficha) ? correoOculto(correoDe(ficha)) : '' },
+    // Sólo con el dispositivo confirmado se dice con qué correos se entra.
+    cuentas: sesion ? cuentas.map(c => c.email ? correoOculto(c.email) : 'Google') : cuentas.length ? ['•'] : [],
   };
 });
 
@@ -1622,6 +1625,10 @@ const webCompra = asCall(async (store, auth, data, { now = () => new Date().toIS
     // ve su compra en espera; los puntos aparecen cuando el equipo registra
     // la venta del plan. Mismo documento que publica el equipo (compartir.jsx).
     const token = crypto.randomBytes(24).toString('hex');
+    // Quien compra es el cliente: su navegador queda confirmado (como con el
+    // código), para que pueda guardar su acceso con correo o Google.
+    const secreto = crypto.randomBytes(32).toString('hex');
+    tx.create(ACC.sesiones, sha(secreto), { id: sha(secreto), token, clientId: data.opId, creada: at, vence: masMinutos(at, ACCESO.sesionDias * 24 * 60), origen: 'compra', cerrada: false });
     tx.create('frame_client_portals', token, {
       workspaceId: cfg.defaultWorkspaceId, clientId: data.opId, clientName: (empresa || nombre).slice(0, 200),
       clientInitials: initialsOf(empresa || nombre).slice(0, 4) || 'CL', clientColor: 'var(--resource-neutral)',
@@ -1636,7 +1643,7 @@ const webCompra = asCall(async (store, auth, data, { now = () => new Date().toIS
       createdBy: 'web', createdAt: at,
     });
     tx.create(WEB.compras, data.opId, { id: data.opId, clientId: data.opId, ...compra, estado: 'nueva', veces: 1, creada: at });
-    return { status: 'ok', compraId: data.opId, portal: token };
+    return { status: 'ok', compraId: data.opId, portal: token, sesion: secreto };
   });
 });
 
@@ -1662,10 +1669,74 @@ const webCompraEstado = asCall(async (store, auth, data, { now = () => new Date(
   });
 });
 
+// ── Cuentas del cliente (Ángel, 2026-12-15) ──────────────────────
+// «Si ya tiene puntos, que se loguee.» El cliente entra con su correo y
+// contraseña o con Google, sin buscar el enlace. La cuenta la guarda él
+// mismo desde su portal con el dispositivo confirmado (código del equipo o la
+// compra en la web): así sólo quien ya puede actuar en el portal la crea.
+// loopa_client_logins/{uid} → { clientId, email, proveedor, at }. Sólo el
+// servidor la lee y escribe. «Cerrar sesiones del portal» (el equipo) la
+// deja sin efecto: vale sólo la guardada después.
+const CUENTAS = { col: 'loopa_client_logins', max: 5 };
+async function cuentasVigentes(store, clientId, ficha) {
+  const desde = ficha && typeof ficha.portalSesionesDesde === 'string' ? ficha.portalSesionesDesde : '';
+  return (await store.queryEquals(CUENTAS.col, 'clientId', clientId)).filter(c => !desde || String(c.at || '') > desde);
+}
+const datosDeCuenta = (auth) => {
+  if (!auth || typeof auth.uid !== 'string' || !auth.uid || auth.uid.includes('/')) throw new ServerError('unauthenticated', 'Entrá con tu correo o con Google');
+  const t = isPlain(auth.token) ? auth.token : {};
+  const proveedor = isPlain(t.firebase) && typeof t.firebase.sign_in_provider === 'string' ? t.firebase.sign_in_provider : '';
+  return { uid: auth.uid, email: texto(t.email, 120).toLowerCase(), proveedor };
+};
+
+const clienteVincular = asCall(async (store, auth, data, { now = () => new Date().toISOString() } = {}) => {
+  const cuenta = datosDeCuenta(auth);
+  requirePlain(data, 'los datos');
+  const portal = await portalDe(store, data.token);
+  const nowIso = now();
+  await exigirSesion(store, portal, data.token, data.sesion, nowIso);
+  if (await store.get('frame_users', cuenta.uid)) {
+    throw new ServerError('failed-precondition', 'Esa cuenta es del equipo de Axioma Latam: usá otro correo');
+  }
+  const ficha = await store.get('frame_clients', portal.clientId);
+  const vigentes = await cuentasVigentes(store, portal.clientId, ficha);
+  return store.transaction(async tx => {
+    const prev = await tx.get(CUENTAS.col, cuenta.uid);
+    if (prev && prev.clientId !== portal.clientId) throw new ServerError('failed-precondition', 'Esa cuenta ya entra a otro portal');
+    if (!prev && vigentes.length >= CUENTAS.max) throw new ServerError('failed-precondition', `Tu portal ya tiene ${CUENTAS.max} accesos guardados`);
+    const doc = { uid: cuenta.uid, clientId: portal.clientId, email: cuenta.email, proveedor: cuenta.proveedor, at: nowIso };
+    if (prev) tx.update(CUENTAS.col, cuenta.uid, doc); else tx.create(CUENTAS.col, cuenta.uid, doc);
+    return { status: 'ok', email: cuenta.email };
+  });
+});
+
+const clienteEntrar = asCall(async (store, auth, data, { now = () => new Date().toISOString() } = {}) => {
+  const cuenta = datosDeCuenta(auth);
+  const nowIso = now();
+  const sinPortal = (m) => Object.assign(new Error(m), { code: 'sin_cuenta' });
+  const c = await store.get(CUENTAS.col, cuenta.uid);
+  if (!c || typeof c.clientId !== 'string' || !c.clientId || c.clientId.includes('/')) {
+    throw sinPortal('Esta cuenta todavía no tiene un portal. Si ya compraste, entrá con el enlace que te mandamos y guardá tu acceso desde ahí.');
+  }
+  const ficha = await store.get('frame_clients', c.clientId);
+  if (!ficha || ficha.portalPublished !== true || !TOKEN_PORTAL.test(ficha.portalToken || '')) throw new ServerError('not-found', 'Tu portal no está disponible: escribinos por WhatsApp');
+  const desde = typeof ficha.portalSesionesDesde === 'string' ? ficha.portalSesionesDesde : '';
+  if (desde && !(String(c.at || '') > desde)) throw sinPortal('Tu acceso se cerró. Entrá con el enlace de tu portal y guardalo de nuevo.');
+  const portal = await portalDe(store, ficha.portalToken);
+  const secreto = crypto.randomBytes(32).toString('hex');
+  const vence = masMinutos(nowIso, ACCESO.sesionDias * 24 * 60);
+  await store.transaction(async tx => {
+    const id = sha(secreto);
+    tx.create(ACC.sesiones, id, { id, token: ficha.portalToken, clientId: portal.clientId, creada: nowIso, vence, origen: 'cuenta', cerrada: false });
+    tx.update(CUENTAS.col, cuenta.uid, { ultimaEntrada: nowIso });
+  });
+  return { status: 'ok', token: ficha.portalToken, sesion: secreto, vence };
+});
+
 module.exports = {
   ServerError, toServerError, authorizeCommercial, createSale, updateSale, addPayment, removePayment, saveClient, saveService, loadContext, onEventCreated, sweep,
   sincronizarPuntosDeVenta, pointsAdjust, pointsInfo, pointsOrder, pointsRefund, pointsCatalog,
   pointsSchedule, pointsReturn, portalPoints, portalOrder, portalCancel,
   portalCodigo, portalVerificar, portalSalir, portalAccesoEquipo, portalSwap, portalComment,
-  webCompra, webCompraEstado,
+  webCompra, webCompraEstado, clienteVincular, clienteEntrar,
 };

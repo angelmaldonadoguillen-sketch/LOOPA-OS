@@ -281,7 +281,7 @@ test('functions/index.js: codebase propio, sólo envoltorios, y firebase.json no
     'loopaPointsInfo', 'loopaPointsAdjust', 'loopaPointsOrder', 'loopaPointsRefund', 'loopaPointsCatalog',
     'loopaPointsSchedule', 'loopaPointsReturn', 'loopaPortalPoints', 'loopaPortalOrder', 'loopaPortalCancel',
     'loopaPortalCodigo', 'loopaPortalVerificar', 'loopaPortalSalir', 'loopaPortalAccesoEquipo', 'loopaPortalSwap', 'loopaPortalComment',
-    'loopaAgenteContent', 'loopaAgenteSimular', 'loopaWebCompra', 'loopaWebCompraEstado'];
+    'loopaAgenteContent', 'loopaAgenteSimular', 'loopaWebCompra', 'loopaWebCompraEstado', 'loopaClienteVincular', 'loopaClienteEntrar'];
   NOMBRES.forEach(n => assert.match(idx, new RegExp(`exports\\.${n} =`)));
   assert.equal((idx.match(/exports\.\w+ =/g) || []).length, NOMBRES.length, 'ninguna función de más (las de FRAME viven en su repo)');
   assert.match(idx, /document: 'loopa_integration_events\/\{eventId\}'/);

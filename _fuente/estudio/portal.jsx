@@ -230,6 +230,206 @@ const guardarSesion = (token, s) => {
 const llamarPortal = (fn, data) => window.functions.httpsCallable(fn)(data).then(r => (r && r.data) || {});
 const codigoDeError = (e) => (e && e.details && e.details.code) || '';
 
+
+// ── Cuentas del cliente (2026-12-15) ─────────────────────────────
+// «Si ya tiene puntos, que se loguee.» El cliente guarda su acceso (correo y
+// contraseña, o Google) desde su portal con el dispositivo confirmado, y
+// después entra desde ?entrar sin buscar el enlace. La sesión de Firebase
+// Auth no se guarda en el navegador (Persistence.NONE) y se cierra apenas el
+// servidor responde: el portal sigue con su propia sesión de dispositivo, y
+// la app del equipo (misma página) nunca ve a un cliente con sesión abierta.
+// Google se prende cuando esté activado en Firebase (Authentication › Google)
+// y el dominio de la app esté en «Dominios autorizados».
+const GOOGLE_ACTIVO = false;
+const authCliente = async () => {
+  const a = firebase.auth();
+  await a.setPersistence(firebase.auth.Auth.Persistence.NONE);
+  return a;
+};
+const mensajeCuenta = (e) => {
+  const c = (e && e.code) || '';
+  if (c === 'auth/invalid-credential' || c === 'auth/wrong-password' || c === 'auth/user-not-found' || c === 'auth/invalid-login-credentials') return 'El correo o la contraseña no coinciden.';
+  if (c === 'auth/invalid-email') return 'Revisá el correo.';
+  if (c === 'auth/weak-password') return 'La contraseña necesita al menos 8 caracteres.';
+  if (c === 'auth/too-many-requests') return 'Demasiados intentos. Esperá unos minutos y probá de nuevo.';
+  if (c === 'auth/popup-closed-by-user' || c === 'auth/cancelled-popup-request') return '';
+  if (c === 'auth/network-request-failed') return 'Sin conexión. Revisá internet y probá de nuevo.';
+  return (e && e.message && !/^Firebase/.test(e.message) ? e.message : '') || 'No se pudo completar. Probá de nuevo.';
+};
+// El enlace del portal, con los parámetros que eligen de dónde salen los datos.
+const enlacePortal = (token) => {
+  const u = new URL(window.location.href);
+  const modo = ['datos', 'servidor', 'produccion'].filter(k => u.searchParams.has(k)).map(k => [k, u.searchParams.get(k)]);
+  u.search = ''; u.hash = '';
+  modo.forEach(([k, v]) => u.searchParams.set(k, v));
+  u.searchParams.set('portal', token);
+  return u.toString();
+};
+const INICIO_URL = 'https://beta.axiomalatam.com/';
+// El lockup oficial de Axioma Latam (el mismo de axiomalatam.com).
+const LOGO_AXIOMA = ["M172.51,73.8c-3.63,6.01-9.41,8.96-17.35,8.96-14.52,0-23.02-10.43-23.02-28.24s8.39-28.01,23.02-28.01c8.05,0,13.5,2.61,17.24,8.28l.23-7.03h8.62v53.76h-8.17l-.57-7.71ZM142,54.63c0,13.38,5.22,20.64,14.74,20.64,5.1,0,9.19-2.04,11.46-5.67,2.27-3.74,3.52-9.07,3.52-14.74,0-13.5-5.22-20.87-14.86-20.87s-14.86,7.26-14.86,20.64Z","M184.87,27.75h10.66l12.82,18.94,12.02-18.94h10.21l-17.47,25.52,18.94,28.24h-10.66l-14.63-22.34-14.06,22.34h-10.32l19.73-28.81-17.24-24.95Z","M244.64,10.63c0,3.74-2.5,6.12-6.24,6.12-3.97,0-6.35-2.38-6.35-6.24,0-3.63,2.5-6.01,6.24-6.01s6.35,2.38,6.35,6.12ZM233.52,27.75h9.53v53.76h-9.53V27.75Z","M298.17,54.52c0,17.69-9.64,28.24-25.86,28.24s-25.97-10.43-25.97-28.58,9.87-27.79,25.97-27.79,25.86,10.43,25.86,28.13ZM256.21,54.29c0,13.61,5.56,20.98,15.99,20.98s16.11-7.15,16.11-20.64-5.67-20.64-16.11-20.64-15.99,7.26-15.99,20.3Z","M301.46,27.75h8.62l.57,6.69c3.86-5.67,8.51-7.94,16.11-7.94,8.17,0,12.93,2.95,15.54,9.64,4.08-6.69,9.41-9.64,17.58-9.64,7.71,0,13.04,3.06,15.54,8.85,1.59,3.74,2.27,8.96,2.27,16.67v29.49h-9.53v-28.13c0-14.52-2.61-19.39-10.55-19.39-5.22,0-9.07,2.5-11.12,7.37-1.36,3.29-2.04,7.83-2.04,14.86v25.29h-9.64v-28.13c0-14.52-2.72-19.39-10.55-19.39-5.33,0-9.19,2.5-11.23,7.37-1.47,3.4-2.04,7.71-2.04,15.31v24.84h-9.53V27.75Z","M420.78,73.8c-3.63,6.01-9.41,8.96-17.35,8.96-14.52,0-23.02-10.43-23.02-28.24s8.39-28.01,23.02-28.01c8.05,0,13.5,2.61,17.24,8.28l.23-7.03h8.62v53.76h-8.17l-.57-7.71ZM390.27,54.63c0,13.38,5.22,20.64,14.74,20.64,5.1,0,9.19-2.04,11.46-5.67,2.27-3.74,3.52-9.07,3.52-14.74,0-13.5-5.22-20.87-14.86-20.87s-14.86,7.26-14.86,20.64Z","M109.3,54h-26.94l-11.83,5.03-5.8-2.01,34.79-34.79-6.68-6.68-19.05,19.05-4.81,11.92-5.53,2.68V0h-9.44v26.94l5.03,11.83-2.01,5.8L22.22,9.79l-6.68,6.68,19.05,19.05,11.92,4.81,2.68,5.53H0v9.44h26.94l11.83-5.03,5.8,2.01L9.79,87.07l6.68,6.68,19.05-19.05,4.81-11.92,5.53-2.68v49.2h9.44v-26.94l-5.03-11.83,2.01-5.8,34.79,34.79,6.68-6.68-19.05-19.05-11.92-4.81-2.68-5.53h49.2v-9.44ZM59.23,58.14c0,.59-.47,1.06-1.06,1.06h-6.95c-.59,0-1.06-.47-1.06-1.06v-6.95c0-.59.47-1.06,1.06-1.06h6.95c.59,0,1.06.47,1.06,1.06v6.95Z","M450.86,31.93h5.44v49.62h-5.44V31.93Z","M482.59,77.14c-2.07,3.43-5.38,5.12-9.91,5.12-8.29,0-13.15-5.96-13.15-16.13s4.79-16,13.15-16c4.6,0,7.71,1.49,9.85,4.73l.13-4.02h4.92v30.7h-4.66l-.32-4.4ZM465.17,66.19c0,7.64,2.98,11.79,8.42,11.79,2.91,0,5.25-1.17,6.54-3.24,1.29-2.14,2.01-5.18,2.01-8.42,0-7.71-2.98-11.92-8.49-11.92s-8.49,4.15-8.49,11.79Z","M489.88,55.25v-4.41h4.66l.26-9.33,4.92-.91v10.23h8.03v4.41h-8.03v15.42c0,5.31.97,6.74,4.6,6.74,1.04,0,1.49-.06,2.72-.39l.91,4.34c-2.01.45-3.24.58-4.99.58-3.82,0-6.09-1.04-7.38-3.24-.91-1.68-1.23-3.69-1.23-8.42v-15.03h-4.47Z","M529.91,77.14c-2.07,3.43-5.38,5.12-9.91,5.12-8.29,0-13.15-5.96-13.15-16.13s4.79-16,13.15-16c4.6,0,7.71,1.49,9.85,4.73l.13-4.02h4.92v30.7h-4.66l-.32-4.4ZM512.48,66.19c0,7.64,2.98,11.79,8.42,11.79,2.91,0,5.25-1.17,6.54-3.24,1.29-2.14,2.01-5.18,2.01-8.42,0-7.71-2.98-11.92-8.49-11.92s-8.49,4.15-8.49,11.79Z","M539.88,50.84h4.92l.32,3.82c2.2-3.24,4.86-4.53,9.2-4.53,4.66,0,7.38,1.68,8.87,5.51,2.33-3.82,5.38-5.51,10.04-5.51,4.41,0,7.45,1.75,8.87,5.05.91,2.14,1.3,5.12,1.3,9.52v16.84h-5.44v-16.06c0-8.29-1.49-11.08-6.02-11.08-2.98,0-5.18,1.42-6.35,4.21-.78,1.88-1.17,4.47-1.17,8.49v14.44h-5.51v-16.06c0-8.29-1.55-11.08-6.02-11.08-3.04,0-5.25,1.42-6.41,4.21-.84,1.94-1.17,4.4-1.17,8.74v14.19h-5.44v-30.7Z"];
+const LogoAxioma = ({ className }) => (
+  <svg className={className} viewBox="0 0 583.41 109.29" fill="currentColor" role="img" aria-label="Axioma Latam">{LOGO_AXIOMA.map((d, i) => <path key={i} d={d} />)}</svg>
+);
+const COMPRAR_URL = 'https://beta.axiomalatam.com/puntos/';
+
+const BotonGoogle = ({ disabled, onClick, children }) => (
+  <button type="button" className="fc-boton pp-google" disabled={disabled} onClick={onClick}>{children}</button>
+);
+
+// En el portal: guardar el acceso. Sólo con el dispositivo confirmado.
+const GuardarAcceso = ({ token, sesion, cuentas, onGuardado }) => {
+  const [abierto, setAbierto] = React.useState(false);
+  const [correo, setCorreo] = React.useState('');
+  const [clave, setClave] = React.useState('');
+  const [ocupado, setOcupado] = React.useState(false);
+  const [error, setError] = React.useState('');
+  const [listo, setListo] = React.useState('');
+
+  const vincular = async (entrar) => {
+    if (ocupado) return;
+    setOcupado(true); setError('');
+    const a = await authCliente();
+    try {
+      await entrar(a);
+      const r = await llamarPortal('loopaClienteVincular', { token, sesion });
+      setListo(r.email || correo);
+      setAbierto(false); setClave('');
+      onGuardado && onGuardado();
+    } catch (e) {
+      setError(mensajeCuenta(e));
+    } finally {
+      try { await a.signOut(); } catch { /* ya estaba afuera */ }
+      setOcupado(false);
+    }
+  };
+  const conCorreo = () => vincular(async (a) => {
+    const email = correo.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw Object.assign(new Error(''), { code: 'auth/invalid-email' });
+    if (clave.length < 8) throw Object.assign(new Error(''), { code: 'auth/weak-password' });
+    try { await a.createUserWithEmailAndPassword(email, clave); }
+    catch (e) {
+      // Ya tiene cuenta con ese correo: entra con su contraseña.
+      if (e && e.code === 'auth/email-already-in-use') {
+        try { await a.signInWithEmailAndPassword(email, clave); }
+        catch (e2) { throw Object.assign(new Error('Ese correo ya tiene una contraseña: escribí la tuya.'), { code: 'propia' }); }
+      } else throw e;
+    }
+  });
+  const conGoogle = () => vincular(async (a) => { await a.signInWithPopup(new firebase.auth.GoogleAuthProvider()); });
+
+  if (!sesion || !Array.isArray(cuentas)) return null;
+  if (listo || cuentas.length) return (
+    <div className="max-w-5xl mb-10 pp-acceso-guardado" role="status">
+      {listo
+        ? <>Listo. La próxima vez entrás con <b>{listo}</b> desde «Entrar a mi portal» en axiomalatam.com, sin buscar este enlace.</>
+        : <>Entrás a tu portal con <b>{cuentas.join(', ')}</b>.</>}
+    </div>
+  );
+  return (
+    <section className="max-w-5xl mb-10 pp" data-test="guardar-acceso">
+      <div className="surf-panel p-5 sm:p-7 pp-acceso">
+        <div className="min-w-0">
+          <h2 className="font-display text-lg font-bold">Entrá sin buscar este enlace</h2>
+          <p className="text-[13px] mt-1 leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+            Guardá tu acceso y la próxima vez entrás con tu correo desde axiomalatam.com.
+          </p>
+        </div>
+        {!abierto ? (
+          <div className="pp-acciones">
+            <button className="fc-boton primario" onClick={() => setAbierto(true)}>Guardar mi acceso</button>
+            {GOOGLE_ACTIVO && <BotonGoogle disabled={ocupado} onClick={conGoogle}>Usar mi cuenta de Google</BotonGoogle>}
+          </div>
+        ) : (
+          <form className="pp-acceso-form" onSubmit={e => { e.preventDefault(); conCorreo(); }}>
+            <input className="pp-campo" type="email" autoComplete="email" placeholder="Tu correo" aria-label="Tu correo" value={correo} disabled={ocupado} onChange={e => setCorreo(e.target.value)} />
+            <input className="pp-campo" type="password" autoComplete="new-password" placeholder="Una contraseña (8 o más)" aria-label="Contraseña" value={clave} disabled={ocupado} onChange={e => setClave(e.target.value)} />
+            {error && <div className="fc-ajuste-error" role="alert">{error}</div>}
+            <div className="pp-acciones">
+              <button type="submit" className="fc-boton primario" disabled={ocupado}>{ocupado ? 'Guardando…' : 'Guardar'}</button>
+              <button type="button" className="fc-boton" disabled={ocupado} onClick={() => { setAbierto(false); setError(''); }}>Ahora no</button>
+            </div>
+          </form>
+        )}
+      </div>
+    </section>
+  );
+};
+
+// ?entrar: el cliente entra con su cuenta y llega a su portal.
+const ClienteEntrar = () => {
+  const [correo, setCorreo] = React.useState('');
+  const [clave, setClave] = React.useState('');
+  const [ocupado, setOcupado] = React.useState(false);
+  const [error, setError] = React.useState('');
+  const [aviso, setAviso] = React.useState('');
+
+  const entrar = async (conCuenta) => {
+    if (ocupado) return;
+    setOcupado(true); setError(''); setAviso('');
+    const a = await authCliente();
+    try {
+      await conCuenta(a);
+      const r = await llamarPortal('loopaClienteEntrar', {});
+      guardarSesion(r.token, r.sesion);
+      try { await a.signOut(); } catch { /* sigue */ }
+      window.location.replace(enlacePortal(r.token));
+      return;
+    } catch (e) {
+      setError(mensajeCuenta(e));
+      try { await a.signOut(); } catch { /* ya estaba afuera */ }
+    }
+    setOcupado(false);
+  };
+  const conCorreo = () => entrar(async (a) => {
+    if (!correo.trim() || !clave) throw Object.assign(new Error('Escribí tu correo y tu contraseña.'), { code: 'faltan' });
+    await a.signInWithEmailAndPassword(correo.trim(), clave);
+  });
+  const conGoogle = () => entrar(async (a) => { await a.signInWithPopup(new firebase.auth.GoogleAuthProvider()); });
+  const olvide = async () => {
+    setError(''); setAviso('');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(correo.trim())) { setError('Escribí tu correo y tocá de nuevo «Olvidé mi contraseña».'); return; }
+    try {
+      await firebase.auth().sendPasswordResetEmail(correo.trim());
+      setAviso(`Si ${correo.trim()} tiene acceso, te llega un correo para crear una contraseña nueva.`);
+    } catch (e) {
+      if (e && e.code === 'auth/user-not-found') setAviso(`Si ${correo.trim()} tiene acceso, te llega un correo para crear una contraseña nueva.`);
+      else setError(mensajeCuenta(e));
+    }
+  };
+
+  return (
+    <div className="min-h-screen flex flex-col" style={{ background: 'var(--bg)' }}>
+      {/* La misma barra que axiomalatam.com: 72px de alto, logo de 39px (32 en teléfono). */}
+      <header className="pp-barra">
+        <div className="pp-barra-in">
+          <a href={INICIO_URL} aria-label="Axioma Latam, inicio"><LogoAxioma className="pp-barra-logo" /></a>
+          <a className="pp-barra-volver" href={INICIO_URL}>Volver al inicio</a>
+        </div>
+      </header>
+      <div className="flex-1 flex items-center justify-center p-5">
+      <main className="w-full max-w-sm" data-test="cliente-entrar">
+        <h1 className="font-display text-3xl font-bold">Entrá a tu portal</h1>
+        <p className="text-[14px] mt-2 mb-7 leading-relaxed" style={{ color: 'var(--text-muted)' }}>Tus puntos, tus pedidos y el avance de cada pieza.</p>
+        <form className="pp-acceso-form" onSubmit={e => { e.preventDefault(); conCorreo(); }}>
+          <input className="pp-campo" type="email" autoComplete="email" placeholder="Tu correo" aria-label="Tu correo" value={correo} disabled={ocupado} onChange={e => setCorreo(e.target.value)} />
+          <input className="pp-campo" type="password" autoComplete="current-password" placeholder="Tu contraseña" aria-label="Tu contraseña" value={clave} disabled={ocupado} onChange={e => setClave(e.target.value)} />
+          {error && <div className="fc-ajuste-error" role="alert">{error}</div>}
+          {aviso && <div className="pp-aviso" role="status">{aviso}</div>}
+          <button type="submit" className="fc-boton primario pp-entrar" disabled={ocupado}>{ocupado ? 'Entrando…' : 'Entrar'}</button>
+          {GOOGLE_ACTIVO && <BotonGoogle disabled={ocupado} onClick={conGoogle}>Entrar con Google</BotonGoogle>}
+          <button type="button" className="pp-link self-start" disabled={ocupado} onClick={olvide}>Olvidé mi contraseña</button>
+        </form>
+        <div className="pp-entrar-pie">
+          <p>¿Primera vez? Abrí el enlace de tu portal que te mandamos por WhatsApp y guardá tu acceso desde ahí.</p>
+          <p>¿Todavía no tenés puntos? <a className="pp-link" href={COMPRAR_URL}>Elegí un plan</a></p>
+        </div>
+      </main>
+      </div>
+    </div>
+  );
+};
+
 const VerificarDispositivo = ({ token, onListo, onCerrar }) => {
   const [paso, setPaso] = React.useState('inicio'); // inicio | codigo
   const [correo, setCorreo] = React.useState('');
@@ -365,7 +565,7 @@ const PortalEspera = ({ espera, items = [] }) => {
   );
 };
 
-const PortalPuntos = ({ token, tasks = [], sesion = '', pedirAcceso, sesionCaida }) => {
+const PortalPuntos = ({ token, tasks = [], sesion = '', pedirAcceso, sesionCaida, onInfo }) => {
   const [info, setInfo] = React.useState(null); // null: cargando; false: sin puntos
   const [abierto, setAbierto] = React.useState(false);
   const [cant, setCant] = React.useState({});
@@ -388,6 +588,7 @@ const PortalPuntos = ({ token, tasks = [], sesion = '', pedirAcceso, sesionCaida
     if (!window.functions) { setInfo(false); return Promise.resolve(); }
     return llamar('loopaPortalPoints', {}).then(d => {
       setInfo(d);
+      onInfo && onInfo(d);
       if (sesion && d.dispositivo && d.dispositivo.verificado === false && sesionCaida) sesionCaida();
     }, () => setInfo(false));
   }, [token, sesion]);
@@ -633,7 +834,14 @@ const PortalPuntos = ({ token, tasks = [], sesion = '', pedirAcceso, sesionCaida
 const ClientPortal = ({ token }) => {
   const [portal, setPortal] = React.useState(null);
   // Dispositivo confirmado (ADR-0006): mirar no lo necesita; actuar sí.
-  const [sesion, setSesion] = React.useState(() => leerSesion(token));
+  const [sesion, setSesion] = React.useState(() => {
+    try {
+      const m = /(?:^#|&)s=([a-f0-9]{64})(?:&|$)/.exec(window.location.hash || '');
+      if (m) { guardarSesion(token, m[1]); window.history.replaceState(null, '', window.location.pathname + window.location.search); }
+    } catch { /* sin historial: queda en la barra */ }
+    return leerSesion(token);
+  });
+  const [cuentas, setCuentas] = React.useState(null);
   const [pidiendoAcceso, setPidiendoAcceso] = React.useState(false);
   const sesionCaida = React.useCallback(() => { guardarSesion(token, ''); setSesion(''); }, [token]);
   const salir = async () => {
@@ -822,7 +1030,8 @@ const ClientPortal = ({ token }) => {
 
         {/* Sus puntos: cuánto le queda y en qué los usa. Después de la próxima
             entrega (la pregunta de siempre) y antes de la lista de trabajos. */}
-        <div className="max-w-5xl"><PortalPuntos token={token} tasks={tasks} sesion={sesion} pedirAcceso={() => setPidiendoAcceso(true)} sesionCaida={sesionCaida} /></div>
+        <div className="max-w-5xl"><PortalPuntos token={token} tasks={tasks} sesion={sesion} pedirAcceso={() => setPidiendoAcceso(true)} sesionCaida={sesionCaida} onInfo={d => setCuentas(Array.isArray(d.cuentas) ? d.cuentas : [])} /></div>
+        <GuardarAcceso token={token} sesion={sesion} cuentas={cuentas} />
 
         {/* Los trabajos, en el orden en que llegan. Una lista se lee de un
             vistazo en el teléfono; una grilla de un mes no. */}

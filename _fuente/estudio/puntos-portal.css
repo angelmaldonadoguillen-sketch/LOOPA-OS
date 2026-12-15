@@ -75,3 +75,30 @@
 @media (prefers-reduced-motion: reduce) { .pp-espera-estado i { animation: none; } }
 .pp-espera-saldo .tnum { color: var(--text-muted); opacity: .55; }
 .pp-espera-texto { margin-top: 14px; font-size: 14px; line-height: 1.55; color: var(--text); max-width: 60ch; }
+
+/* Cuentas del cliente (2026-12-15): guardar el acceso y entrar. */
+.pp-acceso { display: flex; align-items: center; justify-content: space-between; gap: 16px 24px; flex-wrap: wrap; }
+.pp-acceso-form { display: flex; flex-direction: column; gap: 10px; width: 100%; max-width: 420px; }
+.pp-acceso .pp-acceso-form { margin-top: 4px; }
+.pp-campo {
+  width: 100%; min-height: 46px; padding: 0 14px; border-radius: 12px; font: inherit; font-size: 15px; color: var(--text);
+  border: 1px solid transparent; background: rgba(255, 255, 255, 0.06);
+}
+.pp-campo::placeholder { color: var(--text-muted); }
+.pp-campo:focus { outline: none; border-color: color-mix(in srgb, var(--accent) 55%, transparent); }
+.pp-entrar { min-height: 46px; margin-top: 4px; border-radius: 12px; font-size: 15px; }
+.pp-google { min-height: 46px; border-radius: 12px; }
+.pp-acceso-guardado { padding: 12px 14px; border-radius: 12px; font-size: 13px; line-height: 1.5; color: var(--text-muted); background: rgba(255, 255, 255, 0.04); }
+.pp-acceso-guardado b { color: var(--text); font-weight: 600; }
+.pp-entrar-pie { margin-top: 36px; display: grid; gap: 10px; font-size: 13px; line-height: 1.5; color: var(--text-muted); }
+
+/* Barra de «Entrá a tu portal»: medidas de la portada de axiomalatam.com
+   (.site-header): 72px de alto, ancho máximo 1240, logo 39px / 32px. */
+.pp-barra { border-bottom: 1px solid var(--border, rgba(255,255,255,.08)); }
+.pp-barra-in { width: min(1240px, calc(100% - 40px)); margin-inline: auto; min-height: 72px; display: flex; align-items: center; justify-content: space-between; gap: 24px; }
+.pp-barra a { color: var(--text); text-decoration: none; display: inline-flex; align-items: center; }
+.pp-barra-logo { display: block; width: auto; height: 39px; }
+.pp-barra-volver { color: var(--text-muted) !important; font-size: 16px; font-weight: 600; }
+.pp-barra-volver:hover, .pp-barra-volver:focus-visible { color: var(--text) !important; text-decoration: underline !important; }
+@media (max-width: 480px) { .pp-barra-logo { height: 32px; } }
+@media (max-width: 760px) { .pp-barra-in { width: min(100% - 28px, 1240px); } }

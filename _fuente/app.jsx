@@ -3956,10 +3956,15 @@ function ColaAviso({ estado, onReintentar, onDescartar }) {
 
 // El portal del cliente (?portal=…): página pública de LOOPA, sin sesión.
 const PORTAL_TOKEN = (() => { try { return new URLSearchParams(window.location.search).get('portal'); } catch (e) { return null; } })();
+// ?entrar: el cliente entra con su cuenta (correo o Google) y llega a su portal.
+const ENTRAR_CLIENTE = (() => { try { return new URLSearchParams(window.location.search).has('entrar'); } catch (e) { return false; } })();
 
 function Root() {
   if (PORTAL_TOKEN && PROD_ON === 'estudio') return (
     <div className="estudio estudio-portal"><LoopaEstudio.ClientPortal token={PORTAL_TOKEN} /></div>
+  );
+  if (ENTRAR_CLIENTE && PROD_ON === 'estudio') return (
+    <div className="estudio estudio-portal"><LoopaEstudio.ClienteEntrar /></div>
   );
   if (DATOS_FUSION === 'no-disponible') return (
     <div className="boot"><div className="boot-err"><span style={{ color: 'var(--danger)' }}>✕</span><div className="mono muted" style={{ fontSize: 'var(--fs-s)' }}>

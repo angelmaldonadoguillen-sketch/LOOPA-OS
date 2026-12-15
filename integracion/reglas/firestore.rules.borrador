@@ -683,6 +683,8 @@ service cloud.firestore {
       allow read: if isCommercial();
       allow create, update, delete: if false;
     }
+    // Cuentas del cliente (correo o Google → su portal): sólo el servidor.
+    match /loopa_client_logins/{uid} { allow read, write: if false; }
 
     // Quién es comercial: lo administra sólo el admin de plataforma.
     match /loopa_config/{doc} {

@@ -138,3 +138,40 @@ test('descartar la compra apaga el portal que nació con ella', async () => {
   assert.equal((await store.get('frame_client_portals', r.portal)).published, false);
   assert.equal(await kindOf(server.portalPoints(store, null, { token: r.portal }, { now })), 'not-found:');
 });
+
+// Cuentas del cliente: «si ya tiene puntos, que se loguee».
+const cuenta = (uid, email, proveedor = 'password') => ({ uid, token: { email, firebase: { sign_in_provider: proveedor } } });
+test('quien compra guarda su acceso desde el portal y después entra con su correo', async () => {
+  const store = tienda();
+  store.seed('frame_workspaces', 'ws-equipo', { name: 'Producción', memberIds: ['u-com'] });
+  const r = await server.webCompra(store, null, base(1), { now, ip: '1.2.3.4' });
+  assert.match(r.sesion, /^[a-f0-9]{64}$/, 'el navegador de la compra queda confirmado');
+  const info = await server.portalPoints(store, null, { token: r.portal, sesion: r.sesion }, { now });
+  assert.equal(info.dispositivo.verificado, true);
+  assert.deepEqual(info.cuentas, []);
+  // Sin el dispositivo confirmado no se guarda una cuenta.
+  assert.equal(await kindOf(server.clienteVincular(store, cuenta('c-1', 'ana@cafe.test'), { token: r.portal }, { now })), 'permission-denied:device_not_verified');
+  assert.equal(await kindOf(server.clienteVincular(store, null, { token: r.portal, sesion: r.sesion }, { now })), 'unauthenticated:');
+  assert.deepEqual(await server.clienteVincular(store, cuenta('c-1', 'Ana@Cafe.test'), { token: r.portal, sesion: r.sesion }, { now }), { status: 'ok', email: 'ana@cafe.test' });
+  assert.deepEqual((await server.portalPoints(store, null, { token: r.portal, sesion: r.sesion }, { now })).cuentas, ['a••@cafe.test']);
+  // Entrar con esa cuenta da el portal y una sesión nueva, confirmada.
+  const e = await server.clienteEntrar(store, cuenta('c-1', 'ana@cafe.test'), {}, { now });
+  assert.equal(e.token, r.portal);
+  assert.equal((await server.portalPoints(store, null, { token: e.token, sesion: e.sesion }, { now })).dispositivo.verificado, true);
+  // Otra cuenta sin portal no entra; una del equipo no se guarda.
+  assert.equal(await kindOf(server.clienteEntrar(store, cuenta('c-2', 'otro@x.test'), {}, { now })), 'failed-precondition:sin_cuenta');
+  assert.equal(await kindOf(server.clienteVincular(store, cuenta('u-com', 'com@axioma.test'), { token: r.portal, sesion: r.sesion }, { now })), 'failed-precondition:');
+});
+
+test('una cuenta no pasa a otro portal y «Cerrar sesiones» del equipo la deja sin efecto', async () => {
+  const store = tienda();
+  store.seed('frame_workspaces', 'ws-equipo', { name: 'Producción', memberIds: ['u-com'] });
+  const a = await server.webCompra(store, null, base(1), { now, ip: '1.1.1.1' });
+  const b = await server.webCompra(store, null, base(2, { telefono: '8888 1234' }), { now, ip: '2.2.2.2' });
+  await server.clienteVincular(store, cuenta('c-1', 'ana@cafe.test', 'google.com'), { token: a.portal, sesion: a.sesion }, { now });
+  assert.equal(await kindOf(server.clienteVincular(store, cuenta('c-1', 'ana@cafe.test', 'google.com'), { token: b.portal, sesion: b.sesion }, { now })), 'failed-precondition:');
+  // El equipo cierra las sesiones del portal: la cuenta guardada antes ya no entra.
+  const despues = () => '2026-12-16T10:00:00.000Z';
+  await store.transaction(async tx => { tx.update('frame_clients', uuid(1), { portalSesionesDesde: '2026-12-16T09:00:00.000Z' }); });
+  assert.equal(await kindOf(server.clienteEntrar(store, cuenta('c-1', 'ana@cafe.test'), {}, { now: despues })), 'failed-precondition:sin_cuenta');
+});
