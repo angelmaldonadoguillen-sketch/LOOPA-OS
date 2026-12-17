@@ -192,3 +192,15 @@ test('ficha del cliente: puntos primero, después el portal para compartir; el p
   assert.match(portal, /studioName: 'Axioma Latam'/);
   assert.match(portal, /LoopaPortalCliente\.enlace\(token\)/);
 });
+
+test('portal público: INICIO_URL y COMPRAR_URL apuntan a axiomalatam.com sin desvío a beta', () => {
+  const portal = leer('_fuente/estudio/portal.jsx');
+  assert.match(portal, /const INICIO_URL = 'https:\/\/axiomalatam\.com\/';/);
+  assert.match(portal, /const COMPRAR_URL = 'https:\/\/axiomalatam\.com\/puntos\/';/);
+  assert.doesNotMatch(portal, /beta\.axiomalatam\.com/);
+
+  const html = leer('index.html');
+  assert.match(html, /INICIO_URL='https:\/\/axiomalatam\.com\/'/);
+  assert.match(html, /COMPRAR_URL='https:\/\/axiomalatam\.com\/puntos\/'/);
+  assert.doesNotMatch(html, /beta\.axiomalatam\.com/);
+});
